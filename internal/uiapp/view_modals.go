@@ -203,7 +203,7 @@ func (a *appModel) settingsModal() {
 		)
 		panel.Style(
 			s.Width(600),
-			s.Height(436),
+			s.Height(484),
 			s.MaxWidth(s.Percent(92)),
 			s.Radius(16),
 			s.Background(colCard),
@@ -471,6 +471,45 @@ func (a *appModel) settingsGeneralTab() {
 		ui.Text(a.quickShortcutErr).Style(s.FontSize(11.5), s.TextColor(colDanger))
 	})
 
+	// Window close behavior checkboxes (zero explanatory copy; mutually exclusive via UI state).
+	tableCard(func() {
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Padding(10, 12),
+			s.Align(s.Start),
+			s.Gap(10),
+		).Children(func() {
+			ui.Text(a.trFn("settings.closeTitle")).Style(
+				s.Width(60),
+				s.Shrink(0),
+				s.PaddingTop(3),
+				s.FontSize(12.5),
+				s.TextColor(colTextMuted),
+				s.SingleLine(true),
+			)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+				dockKey := "settings.closeHideDock"
+				if runtime.GOOS != "darwin" {
+					dockKey = "settings.closeHideTask"
+				}
+				ui.Show(func() bool { return !a.closeQuitApp.Get() }, func() {
+					a.settingsCheckboxRow(dockKey, a.closeHideDock, func() bool { return false }, func() {
+						a.setCloseHideDock(!a.closeHideDock.Peek())
+					})
+					a.settingsCheckboxRow("settings.closeHideTray", a.closeHideTray, func() bool { return false }, func() {
+						a.setCloseHideTray(!a.closeHideTray.Peek())
+					})
+				})
+				a.settingsCheckboxRow(
+					"settings.closeQuit",
+					a.closeQuitApp,
+					func() bool { return a.closeHideDock.Get() || a.closeHideTray.Get() },
+					func() { a.setCloseQuitApp(!a.closeQuitApp.Peek()) },
+				)
+			})
+		})
+	})
+
 	ui.Row().Style(s.Width(s.Fill), s.PaddingTop(2)).Children(func() {
 		ui.ButtonBase().Style(stFlatBtn, s.Padding(0, 12, 0, 9)).
 			Label(a.trFn("settings.logout")).
@@ -480,6 +519,48 @@ func (a *appModel) settingsGeneralTab() {
 				ui.Text(a.trFn("settings.logout"))
 			})
 	})
+}
+
+func (a *appModel) settingsCheckboxRow(labelKey string, checked *ui.Signal[bool], disabled func() bool, onToggle func()) {
+	ui.ButtonBase().Style(
+		s.Width(s.Fill),
+		s.Height(26),
+		s.Padding(0, 6),
+		s.Radius(6),
+		s.Align(s.Center),
+		s.Justify(s.Start),
+		s.Gap(8),
+		s.Dynamic(func() s.Attr {
+			if disabled() {
+				return s.Of(s.Opacity(0.42), s.Cursor(s.CursorDefault))
+			}
+			return s.Of(s.Opacity(1), s.Cursor(s.CursorPointer), s.Hover(s.Background(colFlatFace)))
+		}),
+	).
+		Disabled(disabled).
+		Label(a.trFn(labelKey)).
+		OnClick(onToggle).
+		Children(func() {
+			ui.Box().Style(
+				s.Size(15, 15),
+				s.Radius(4),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.BorderWidth(1.2),
+				s.Shrink(0),
+				s.Dynamic(func() s.Attr {
+					if checked.Get() {
+						return s.Of(s.Background(a.accentColor()), s.BorderColor(a.accentColor()))
+					}
+					return s.Of(s.Background(colCard), s.BorderColor(colBorderHover))
+				}),
+			).Children(func() {
+				ui.Show(checked, func() {
+					ui.Icon(icCheck).Style(s.Size(10.5, 10.5), s.TextColor(a.accentFG))
+				})
+			})
+			ui.Text(a.trFn(labelKey)).Style(s.FontSize(12.5), s.TextColor(colText), s.SingleLine(true))
+		})
 }
 
 func staticInfoRow[L, V ui.StringValue](label L, topDivider bool, val V, mono bool) {

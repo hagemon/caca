@@ -85,11 +85,22 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatalf("expected clicking day again to re-select %q, got %q", todayKey, app.calDay.Peek())
 	}
 
-	// 4. Expand Full Calendar -> enter Editor -> close Editor -> stays Expanded!
+	// 4. Expand Full Calendar -> hover delete icon opens confirm dialog -> enter Editor -> stays Expanded!
 	app.calExpanded.Set(true)
 	tt.Frame()
 	if _, ok := tt.Find("高斯积分"); !ok {
 		t.Fatal("expected inline memo title inside expanded full calendar cell")
+	}
+	if delBox, ok := tt.Find("删除"); ok {
+		tt.ClickCount(ui.Point{X: delBox.X + delBox.W/2, Y: delBox.Y + delBox.H/2}, 1)
+		tt.Frame()
+		if !app.confirmOpen.Peek() {
+			t.Fatal("expected clicking calendar memo delete icon to open confirmation dialog")
+		}
+		app.confirmOpen.Set(false)
+		tt.Frame()
+	} else {
+		t.Fatal("expected hover delete icon button on calendar memo pill")
 	}
 	app.openEditMemoEditor(sampleMemo)
 	tt.Frame()
@@ -122,6 +133,41 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if _, ok := tt.Find("云端"); !ok {
 		t.Fatal("expected '云端' tab in Settings sidebar")
 	}
+
+	// 5a. Close window behavior defaults & checkbox mutual exclusion logic.
+	if !app.closeHideDock.Peek() || app.closeHideTray.Peek() || app.closeQuitApp.Peek() {
+		t.Fatalf("unexpected default close behavior: dock=%v tray=%v quit=%v",
+			app.closeHideDock.Peek(), app.closeHideTray.Peek(), app.closeQuitApp.Peek())
+	}
+	// Cannot check Quit while Hide Dock is checked.
+	app.setCloseQuitApp(true)
+	if app.closeQuitApp.Peek() {
+		t.Fatal("expected Quit Caca to be blocked while Hide Dock is checked")
+	}
+	// Uncheck Hide Dock -> now Quit Caca can be checked, hiding the other two checkboxes in UI!
+	app.setCloseHideDock(false)
+	app.setCloseQuitApp(true)
+	tt.Frame()
+	if !app.closeQuitApp.Peek() || app.closeHideDock.Peek() || app.closeHideTray.Peek() {
+		t.Fatal("expected Quit Caca enabled and other two unchecked")
+	}
+	if _, ok := tt.Find("隐藏菜单栏"); ok {
+		t.Fatal("expected Hide Menu Bar checkbox to be hidden when Quit Caca is checked")
+	}
+	// Uncheck Quit Caca -> other two reappear; checking Hide Menu Bar blocks Quit Caca.
+	app.setCloseQuitApp(false)
+	tt.Frame()
+	if _, ok := tt.Find("隐藏菜单栏"); !ok {
+		t.Fatal("expected Hide Menu Bar checkbox to reappear when Quit Caca is unchecked")
+	}
+	app.setCloseHideTray(true)
+	app.setCloseQuitApp(true)
+	if app.closeQuitApp.Peek() {
+		t.Fatal("expected Quit Caca to be blocked while Hide Menu Bar is checked")
+	}
+	// Restore default: Hide Dock checked, Hide Menu Bar unchecked.
+	app.setCloseHideTray(false)
+	app.setCloseHideDock(true)
 
 	// Verify Option/Alt+letter macOS dead-key physical fallback in accelerator recorder.
 	if got := keyEventToAccelerator(ui.KeyEvent{Key: ui.KeyUnknown, Physical: ui.KeyN, Mods: ui.Alt}); got != "Alt+N" {

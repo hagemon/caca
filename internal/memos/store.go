@@ -27,13 +27,16 @@ func (s *Store) Load() Config {
 	defer s.mu.Unlock()
 
 	cfg := Config{
-		ServerURL:    "https://memos.hagemon.org",
-		Theme:        "system",
-		Accent:       "pine",
-		Language:     "zh-CN",
-		SidebarWidth: 224,
-		TodoTag:      "todo",
-		DoneTag:      "done",
+		ServerURL:     "https://memos.hagemon.org",
+		Theme:         "system",
+		Accent:        "pine",
+		Language:      "zh-CN",
+		SidebarWidth:  224,
+		TodoTag:       "todo",
+		DoneTag:       "done",
+		CloseHideDock: true,
+		CloseHideTray: false,
+		CloseQuitApp:  false,
 		Backup: S3BackupConfig{
 			Region: "auto",
 			Prefix: "caca-backups",
@@ -44,6 +47,11 @@ func (s *Store) Load() Config {
 		return cfg
 	}
 	_ = json.Unmarshal(data, &cfg)
+	if !cfg.CloseBehaviorSet {
+		cfg.CloseHideDock = true
+		cfg.CloseHideTray = false
+		cfg.CloseQuitApp = false
+	}
 	if cfg.Theme == "" {
 		cfg.Theme = "system"
 	}

@@ -218,7 +218,7 @@ func (a *appModel) memoCardView(memoName string) {
 			ui.Spacer()
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
-				// 1. Todo status button (Yellow highlight when active; mutually exclusive with Done).
+				// 1. Todo status button (hidden at rest so it doesn't duplicate bottom tags; shows yellow highlight on hover!).
 				ui.ButtonBase().Style(
 					s.Size(24, 24),
 					s.Radius(6),
@@ -228,7 +228,8 @@ func (a *appModel) memoCardView(memoName string) {
 					s.Dynamic(func() s.Attr {
 						if isTodoMemo.Get() {
 							return s.Of(
-								s.Opacity(1),
+								s.Opacity(0),
+								s.GroupHover(s.Opacity(1)),
 								s.Background(colStatusTodoBG),
 								s.TextColor(colStatusTodo),
 							)
@@ -250,7 +251,7 @@ func (a *appModel) memoCardView(memoName string) {
 					}).
 					Children(func() { ui.Icon(icTodoCircle).Style(s.Size(14, 14)) })
 
-				// 2. Done status button (Sunbeam --success Green highlight when active; mutually exclusive with Todo).
+				// 2. Done status button (hidden at rest; shows green highlight on hover!).
 				ui.ButtonBase().Style(
 					s.Size(24, 24),
 					s.Radius(6),
@@ -260,7 +261,8 @@ func (a *appModel) memoCardView(memoName string) {
 					s.Dynamic(func() s.Attr {
 						if isDoneMemo.Get() {
 							return s.Of(
-								s.Opacity(1),
+								s.Opacity(0),
+								s.GroupHover(s.Opacity(1)),
 								s.Background(colStatusDoneBG),
 								s.TextColor(colStatusDone),
 							)
@@ -352,6 +354,31 @@ func (a *appModel) memoCardView(memoName string) {
 						}
 					}).
 					Children(func() { ui.Icon(icEdit).Style(s.Size(13.5, 13.5)) })
+
+				// 4b. Delete icon on hover in Calendar view (asks for confirmation).
+				ui.Show(func() bool { return a.activeNav.Get() == navCalendar }, func() {
+					ui.ButtonBase().Style(
+						stIconBtnSm,
+						s.Dynamic(func() s.Attr {
+							if menuOpen.Get() || emojiOpen.Get() {
+								return s.Of(s.Opacity(1), s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)))
+							}
+							return s.Of(
+								s.Opacity(0),
+								s.GroupHover(s.Opacity(1)),
+								s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
+							)
+						}),
+					).
+						Label(a.trFn("memo.delete")).
+						Tooltip(a.trFn("memo.delete")).
+						OnClick(func() {
+							if m := peekMemo(); m.Name != "" {
+								a.confirmDeleteMemo(m)
+							}
+						}).
+						Children(func() { ui.Icon(icTrash).Style(s.Size(13, 13)) })
+				})
 
 				// 5. More '...' popover menu.
 				ui.ButtonBase().Style(

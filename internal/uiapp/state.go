@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -40,6 +41,7 @@ type appModel struct {
 	appReady           bool
 	win                *mygo.Window
 	ctx                *ui.Context
+	tray               *mygo.Tray
 	quickWin           *mygo.Window
 	quickCtx           *ui.Context
 	registeredShortcut string
@@ -72,6 +74,9 @@ type appModel struct {
 	winMaximized  *ui.Signal[bool]
 	todoTag       *ui.Signal[string]
 	doneTag       *ui.Signal[string]
+	closeHideDock *ui.Signal[bool]
+	closeHideTray *ui.Signal[bool]
+	closeQuitApp  *ui.Signal[bool]
 
 	// Auth & Login form signals.
 	loggedIn        *ui.Signal[bool]
@@ -210,6 +215,9 @@ func newAppModel(store *memos.Store) *appModel {
 		winMaximized:  ui.NewSignal(false),
 		todoTag:       ui.NewSignal(cfg.TodoTag),
 		doneTag:       ui.NewSignal(cfg.DoneTag),
+		closeHideDock: ui.NewSignal(cfg.CloseHideDock),
+		closeHideTray: ui.NewSignal(cfg.CloseHideTray),
+		closeQuitApp:  ui.NewSignal(cfg.CloseQuitApp),
 
 		loggedIn:        ui.NewSignal(false),
 		autoLoggingIn:   ui.NewSignal(false),
@@ -415,6 +423,38 @@ func (a *appModel) setLanguage(lang string) {
 		lang = "zh-CN"
 	}
 	a.language.Set(lang)
+	a.rebuildTrayMenu()
+	a.persistConfig()
+}
+
+func (a *appModel) setCloseHideDock(v bool) {
+	a.closeHideDock.Set(v)
+	if v {
+		a.closeQuitApp.Set(false)
+	}
+	a.syncTrayVisibility()
+	a.persistConfig()
+}
+
+func (a *appModel) setCloseHideTray(v bool) {
+	a.closeHideTray.Set(v)
+	if v {
+		a.closeQuitApp.Set(false)
+	}
+	a.syncTrayVisibility()
+	a.persistConfig()
+}
+
+func (a *appModel) setCloseQuitApp(v bool) {
+	if v && (a.closeHideDock.Peek() || a.closeHideTray.Peek()) {
+		return
+	}
+	a.closeQuitApp.Set(v)
+	if v {
+		a.closeHideDock.Set(false)
+		a.closeHideTray.Set(false)
+	}
+	a.syncTrayVisibility()
 	a.persistConfig()
 }
 
@@ -479,6 +519,10 @@ func (a *appModel) persistConfig() {
 		TodoTag:              todo,
 		DoneTag:              done,
 		QuickCaptureShortcut: strings.TrimSpace(a.quickShortcut.Peek()),
+		CloseBehaviorSet:     true,
+		CloseHideDock:        a.closeHideDock.Peek(),
+		CloseHideTray:        a.closeHideTray.Peek(),
+		CloseQuitApp:         a.closeQuitApp.Peek(),
 		Backup:               a.currentS3Config(),
 	}
 	go func() {
@@ -1463,6 +1507,123 @@ func (a *appModel) openLightbox(urlStr, filename string) {
 	a.lightboxURL.Set(urlStr)
 	a.lightboxName.Set(filename)
 	a.lightboxOpen.Set(true)
+}
+
+func (a *appModel) buildTrayMenu() *mygo.Menu {
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{
+			Label: a.trPeek("tray.show"),
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				a.showMainWindow()
+			},
+		},
+		{
+			Label: a.trPeek("tray.quickNote"),
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				a.openQuickCaptureWindow()
+			},
+		},
+		{Type: mygo.MenuItemSeparator},
+		{
+			Label: a.trPeek("tray.quit"),
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				mygo.App.Quit()
+			},
+		},
+	})
+}
+
+func (a *appModel) rebuildTrayMenu() {
+	a.mu.Lock()
+	tr := a.tray
+	ready := a.appReady
+	a.mu.Unlock()
+	if ready && tr != nil {
+		tr.SetMenu(a.buildTrayMenu())
+	}
+}
+
+func (a *appModel) syncTrayVisibility() {
+	a.mu.Lock()
+	ready := a.appReady
+	existing := a.tray
+	a.mu.Unlock()
+	if !ready {
+		return
+	}
+
+	wantTray := !a.closeQuitApp.Peek() && !a.closeHideTray.Peek()
+	if !wantTray {
+		if existing != nil {
+			existing.Destroy()
+			a.mu.Lock()
+			if a.tray == existing {
+				a.tray = nil
+			}
+			a.mu.Unlock()
+		}
+		return
+	}
+	if existing != nil {
+		existing.SetMenu(a.buildTrayMenu())
+		return
+	}
+
+	tr, err := mygo.NewTray(mygo.TrayOptions{
+		ID:      "caca-tray",
+		Icon:    logoPNG,
+		ToolTip: "Caca",
+		Menu:    a.buildTrayMenu(),
+	})
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	a.tray = tr
+	a.mu.Unlock()
+}
+
+func (a *appModel) showMainWindow() {
+	a.mu.Lock()
+	ready := a.appReady
+	w := a.win
+	a.mu.Unlock()
+	if !ready || w == nil {
+		return
+	}
+	mygo.App.Dock.Show()
+	mygo.App.Focus()
+	w.Show()
+	w.Focus()
+}
+
+func (a *appModel) handleMainWindowClose(e *mygo.CloseEvent) {
+	if e.Quitting {
+		return
+	}
+	if a.closeQuitApp.Peek() {
+		mygo.App.Quit()
+		return
+	}
+	e.PreventDefault()
+	a.mu.Lock()
+	w := a.win
+	a.mu.Unlock()
+	if w != nil {
+		if runtime.GOOS != "darwin" && !a.closeHideDock.Peek() {
+			w.Minimize()
+		} else {
+			w.Hide()
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if a.closeHideDock.Peek() {
+			mygo.App.Dock.Hide()
+		} else {
+			mygo.App.Dock.Show()
+		}
+	}
+	a.syncTrayVisibility()
 }
 
 // pauseGlobalShortcut temporarily unregisters the OS hotkey while the user is recording a new one.

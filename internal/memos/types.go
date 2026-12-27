@@ -45,6 +45,10 @@ type Config struct {
 	TodoTag              string         `json:"todoTag"`
 	DoneTag              string         `json:"doneTag"`
 	QuickCaptureShortcut string         `json:"quickCaptureShortcut,omitempty"`
+	CloseBehaviorSet     bool           `json:"closeBehaviorSet,omitempty"`
+	CloseHideDock        bool           `json:"closeHideDock"`
+	CloseHideTray        bool           `json:"closeHideTray"`
+	CloseQuitApp         bool           `json:"closeQuitApp"`
 	Backup               S3BackupConfig `json:"backup"`
 }
 

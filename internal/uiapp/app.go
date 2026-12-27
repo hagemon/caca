@@ -469,6 +469,16 @@ func Run(assets Assets) {
 		win := mygo.NewWindow(opts)
 		app.setAppReady()
 		app.attachWindow(win)
+		app.syncTrayVisibility()
+
+		win.OnClose(func(e *mygo.CloseEvent) {
+			app.handleMainWindowClose(e)
+		})
+		mygo.App.OnActivate(func(visible bool) {
+			if !visible {
+				app.showMainWindow()
+			}
+		})
 
 		if len(logoPNG) > 0 && runtime.GOOS != "darwin" {
 			_ = win.SetIcon(logoPNG)
@@ -487,6 +497,13 @@ func Run(assets Assets) {
 		}
 		mygo.App.OnQuit(func() {
 			mygo.GlobalShortcut.UnregisterAll()
+			app.mu.Lock()
+			tr := app.tray
+			app.tray = nil
+			app.mu.Unlock()
+			if tr != nil {
+				tr.Destroy()
+			}
 		})
 
 		app.tryAutoLogin()

@@ -247,6 +247,9 @@ func (a *appModel) quickCaptureView() {
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.closeQuickCaptureWindow()
 	})
+	ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
+		a.submitQuickCapture()
+	})
 
 	ui.Column().Style(
 		s.Width(s.Fill),
@@ -450,10 +453,11 @@ func (a *appModel) quickCaptureView() {
 					})
 				})
 
-			// Primary Publish button.
-			ui.ButtonBase().Style(a.primaryBtnStyle(), s.Height(28), s.Padding(0, 12), s.Shrink(0)).
+			// Primary Publish button with compact shortcut icon hint on the right.
+			ui.ButtonBase().Style(a.primaryBtnStyle(), s.Height(28), s.Padding(0, 9, 0, 11), s.Gap(5), s.Shrink(0)).
 				Disabled(a.quickSaving).
 				Label(a.trFn("quick.publish")).
+				Tooltip(publishShortcutTooltip()).
 				OnClick(a.submitQuickCapture).
 				Children(func() {
 					ui.Show(a.quickSaving, func() { a.pixelSpinnerOnPrimary(2.5) })
@@ -462,6 +466,9 @@ func (a *appModel) quickCaptureView() {
 							return a.tr("editor.saving")
 						}
 						return a.tr("quick.publish")
+					})
+					ui.Show(func() bool { return !a.quickSaving.Get() }, func() {
+						a.publishShortcutIcons()
 					})
 				})
 		})

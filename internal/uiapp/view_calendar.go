@@ -384,10 +384,12 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 				for i := 0; i < limit; i++ {
 					m := list[i]
 					title := memoPreviewLine(m)
-					ui.Box().Style(
+					ui.Row().Group().Style(
 						s.Width(s.Fill),
-						s.Padding(3, 6),
+						s.Padding(2, 3, 2, 6),
 						s.Radius(5),
+						s.Align(s.Center),
+						s.Gap(3),
 						s.Cursor(s.CursorPointer),
 						s.Dynamic(func() s.Attr {
 							if m.Pinned {
@@ -405,6 +407,8 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 						}).
 						Children(func() {
 							ui.Text(title).Style(
+								s.Grow(1),
+								s.MinWidth(0),
 								s.FontSize(11.5),
 								s.TextColor(colText),
 								s.SingleLine(true),
@@ -415,6 +419,27 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 									return s.FontWeight(s.Regular)
 								}),
 							)
+							ui.ButtonBase().Style(
+								s.Size(18, 18),
+								s.Radius(4),
+								s.Shrink(0),
+								s.Align(s.Center),
+								s.Justify(s.Center),
+								s.TextColor(colTextFaint),
+								s.Cursor(s.CursorPointer),
+								s.Opacity(0),
+								s.GroupHover(s.Opacity(1)),
+								s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
+							).
+								Label(a.trFn("memo.delete")).
+								Tooltip(a.trFn("memo.delete")).
+								OnClick(func() {
+									pillDblClickedAt = time.Now()
+									a.confirmDeleteMemo(m)
+								}).
+								Children(func() {
+									ui.Icon(icTrash).Style(s.Size(11, 11))
+								})
 						})
 				}
 			})

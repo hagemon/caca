@@ -505,6 +505,12 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 			a.saveEditorMemo(false)
 		}
 	})
+	// Cmd+Enter (macOS) / Ctrl+Enter (Windows) publishes & closes the editor.
+	ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
+		if a.editorOpen.Peek() {
+			a.saveEditorMemo(true)
+		}
+	})
 
 	// Responsive split: show right preview when window is wide enough, auto-hide when narrowed.
 	showPreview := ui.NewMemo(func() bool {
@@ -672,10 +678,11 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 				OnClick(func() { a.editorPinned.Set(!a.editorPinned.Peek()) }).
 				Children(func() { ui.Icon(icPin).Style(s.Size(14, 14)) })
 
-			// Primary Save & Close button (Publish / Done).
-			ui.ButtonBase().Style(a.primaryBtnStyle(), s.Padding(0, 14)).
+			// Primary Save & Close button (Publish / Done) with compact shortcut icon hint on the right.
+			ui.ButtonBase().Style(a.primaryBtnStyle(), s.Padding(0, 10, 0, 12), s.Gap(6)).
 				Disabled(a.editorSaving).
 				Label(a.trFn("editor.publish")).
+				Tooltip(publishShortcutTooltip()).
 				OnClick(func() { a.saveEditorMemo(true) }).
 				Children(func() {
 					ui.Show(a.editorSaving, func() { a.pixelSpinnerOnPrimary(3) })
@@ -687,6 +694,9 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 							return a.tr("editor.publish")
 						}
 						return a.tr("editor.done")
+					})
+					ui.Show(func() bool { return !a.editorSaving.Get() }, func() {
+						a.publishShortcutIcons()
 					})
 				})
 
@@ -1161,6 +1171,25 @@ func (a *appModel) editorDatePickerView() {
 			})
 		})
 	}, ui.Placement{Align: s.End, Offset: 4})
+}
+
+func publishShortcutTooltip() string {
+	if runtime.GOOS == "darwin" {
+		return "⌘↵"
+	}
+	return "Ctrl+Enter"
+}
+
+// publishShortcutIcons renders compact modifier+return vector icons on the right of the Publish button.
+func (a *appModel) publishShortcutIcons() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Opacity(0.76), s.Shrink(0)).Children(func() {
+		if runtime.GOOS == "darwin" {
+			ui.Icon(icKeyCmd).Style(s.Size(11, 11), s.TextColor(a.accentFG))
+		} else {
+			ui.Icon(icKeyCtrl).Style(s.Size(10.5, 10.5), s.TextColor(a.accentFG))
+		}
+		ui.Icon(icKeyReturn).Style(s.Size(11, 11), s.TextColor(a.accentFG))
+	})
 }
 
 func (a *appModel) toolbarTextBtn(label, tooltip string, fn func()) {
