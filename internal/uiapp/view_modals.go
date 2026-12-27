@@ -182,7 +182,7 @@ func (a *appModel) viewModal() {
 		ui.ButtonBase().Style(a.primaryBtnStyle()).Disabled(a.viewModalBusy).Label(a.trFn("view.save")).
 			OnClick(a.submitViewModal).
 			Children(func() {
-				ui.Show(a.viewModalBusy, func() { a.pixelSpinner(3) })
+				ui.Show(a.viewModalBusy, func() { a.pixelSpinnerOnPrimary(3) })
 				ui.Text(a.trFn("view.save"))
 			})
 	})
@@ -401,12 +401,14 @@ func (a *appModel) settingsGeneralTab() {
 				Label(a.trFn("settings.quickShortcut")).
 				OnClick(func() {
 					a.quickShortcutErr.Set("")
+					a.pauseGlobalShortcut()
 					a.quickShortcutRecording.Set(true)
 					recBtn.Focus()
 				}).
 				OnFocus(func(f bool) {
-					if !f {
+					if !f && a.quickShortcutRecording.Peek() {
 						a.quickShortcutRecording.Set(false)
+						a.resumeGlobalShortcut()
 					}
 				}).
 				OnKey(func(ev ui.KeyEvent) bool {
@@ -415,6 +417,7 @@ func (a *appModel) settingsGeneralTab() {
 					}
 					if ev.Key == ui.KeyEscape {
 						a.quickShortcutRecording.Set(false)
+						a.resumeGlobalShortcut()
 						return true
 					}
 					if (ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete) && ev.Mods == 0 {
@@ -627,8 +630,8 @@ func (a *appModel) settingsBackupTab() {
 	tableCard(func() {
 		s3Row("backup.endpoint", false, a.s3Endpoint, "https://xxx.r2.cloudflarestorage.com", false)
 		s3Row("backup.region", true, a.s3Region, "auto", false)
-		s3Row("backup.bucket", true, a.s3Bucket, "memos-backup", false)
-		s3Row("backup.prefix", true, a.s3Prefix, "caca-backups", false)
+		s3Row("backup.bucket", true, a.s3Bucket, "memos-cloud", false)
+		s3Row("backup.prefix", true, a.s3Prefix, "caca-cloud", false)
 		s3Row("backup.accessKey", true, a.s3AccessKey, "AKIA...", false)
 		s3Row("backup.secretKey", true, a.s3SecretKey, "••••••••", true)
 	})
@@ -695,7 +698,7 @@ func (a *appModel) settingsBackupTab() {
 			Label(a.trFn("backup.syncNow")).
 			OnClick(a.syncS3BackupNow).
 			Children(func() {
-				ui.Show(a.s3Syncing, func() { a.pixelSpinner(3) })
+				ui.Show(a.s3Syncing, func() { a.pixelSpinnerOnPrimary(3) })
 				ui.Text(func() string {
 					if a.s3Syncing.Get() {
 						return a.tr("backup.syncing")
@@ -736,7 +739,7 @@ func (a *appModel) settingsAboutTab() {
 						Children(func() {
 							ui.Show(
 								a.updateInstalling,
-								func() { a.pixelSpinner(3) },
+								func() { a.pixelSpinnerOnPrimary(3) },
 								func() { ui.Icon(icDownload).Style(s.Size(13.5, 13.5), s.TextColor(a.accentFG)) },
 							)
 							ui.Text(func() string {
@@ -796,6 +799,10 @@ func keyEventToAccelerator(ev ui.KeyEvent) string {
 		return ""
 	}
 	keyName := uiKeyToAccelToken(ev.Key)
+	if keyName == "" {
+		// On macOS, Option/Alt+letter produces dead-keys/symbols in ev.Key; fall back to ev.Physical!
+		keyName = uiKeyToAccelToken(ev.Physical)
+	}
 	if keyName == "" {
 		return ""
 	}

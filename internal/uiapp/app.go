@@ -467,6 +467,7 @@ func Run(assets Assets) {
 			opts.TrafficLightPosition = &mygo.Point{X: 18, Y: barMid - 7}
 		}
 		win := mygo.NewWindow(opts)
+		app.setAppReady()
 		app.attachWindow(win)
 
 		if len(logoPNG) > 0 && runtime.GOOS != "darwin" {

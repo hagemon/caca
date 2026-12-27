@@ -125,6 +125,34 @@ func (a *appModel) removeEditorTag(tag string) {
 	a.editorContent.Set(memos.RemoveTag(a.editorContent.Peek(), tag))
 }
 
+func (a *appModel) toggleEditorStatus(target string) {
+	todoT, doneT := a.normalizedStatusTags()
+	cur := a.editorContent.Peek()
+	tags := memos.ExtractTags(cur)
+	isTodo := slices.Contains(tags, todoT)
+	isDone := slices.Contains(tags, doneT)
+
+	switch target {
+	case "todo":
+		cur = memos.RemoveTag(cur, doneT)
+		if isTodo {
+			cur = memos.RemoveTag(cur, todoT)
+		} else {
+			cur = memos.AppendTag(cur, todoT)
+		}
+	case "done":
+		cur = memos.RemoveTag(cur, todoT)
+		if isDone {
+			cur = memos.RemoveTag(cur, doneT)
+		} else {
+			cur = memos.AppendTag(cur, doneT)
+		}
+	default:
+		return
+	}
+	a.editorContent.Set(cur)
+}
+
 func (a *appModel) pickAndUploadImages() {
 	if a.editorUploading.Peek() {
 		return
@@ -539,6 +567,50 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 			// Top-right Date Picker button + calendar popover (defaults to selected calendar day or today).
 			a.editorDatePickerView()
 
+			// Top-right mutually exclusive Todo / Done status tag toggles (both OFF by default for new notes).
+			editorIsTodo := ui.NewMemo(func() bool {
+				t := memos.SanitizeTag(a.todoTag.Get())
+				if t == "" {
+					t = "todo"
+				}
+				return slices.Contains(memos.ExtractTags(a.editorContent.Get()), t)
+			})
+			editorIsDone := ui.NewMemo(func() bool {
+				t := memos.SanitizeTag(a.doneTag.Get())
+				if t == "" {
+					t = "done"
+				}
+				return slices.Contains(memos.ExtractTags(a.editorContent.Get()), t)
+			})
+
+			ui.ButtonBase().Style(
+				stIconBtn,
+				s.Dynamic(func() s.Attr {
+					if editorIsTodo.Get() {
+						return s.Of(s.Background(colStatusTodoBG), s.TextColor(colStatusTodo))
+					}
+					return s.Of(s.Background(colTransparent), s.Hover(s.Background(colStatusTodoBG), s.TextColor(colStatusTodo)))
+				}),
+			).
+				Label(a.trFn("memo.todo")).
+				Tooltip(a.trFn("memo.todo")).
+				OnClick(func() { a.toggleEditorStatus("todo") }).
+				Children(func() { ui.Icon(icTodoCircle).Style(s.Size(15, 15)) })
+
+			ui.ButtonBase().Style(
+				stIconBtn,
+				s.Dynamic(func() s.Attr {
+					if editorIsDone.Get() {
+						return s.Of(s.Background(colStatusDoneBG), s.TextColor(colStatusDone))
+					}
+					return s.Of(s.Background(colTransparent), s.Hover(s.Background(colStatusDoneBG), s.TextColor(colStatusDone)))
+				}),
+			).
+				Label(a.trFn("memo.done")).
+				Tooltip(a.trFn("memo.done")).
+				OnClick(func() { a.toggleEditorStatus("done") }).
+				Children(func() { ui.Icon(icCheckCircle).Style(s.Size(15, 15)) })
+
 			// Visibility icon popover.
 			visMenuOpen := ui.NewSignal(false)
 			ui.ButtonBase().Style(stIconBtn).
@@ -603,7 +675,7 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 				Label(a.trFn("editor.publish")).
 				OnClick(func() { a.saveEditorMemo(true) }).
 				Children(func() {
-					ui.Show(a.editorSaving, func() { a.pixelSpinner(3) })
+					ui.Show(a.editorSaving, func() { a.pixelSpinnerOnPrimary(3) })
 					ui.Text(func() string {
 						if a.editorSaving.Get() {
 							return a.tr("editor.saving")

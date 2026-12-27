@@ -113,7 +113,7 @@ func (a *appModel) loginView() {
 					OnClick(a.submitLogin).
 					Children(func() {
 						ui.Show(a.loginBusy, func() {
-							a.pixelSpinner(3.5)
+							a.pixelSpinnerOnPrimary(3.5)
 						})
 						ui.Text(func() string {
 							if a.loginBusy.Get() {

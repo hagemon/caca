@@ -6,16 +6,17 @@ import (
 	"time"
 )
 
-// S3BackupConfig stores S3-compatible backup endpoint settings.
+// S3BackupConfig stores S3-compatible cloud sync endpoint settings.
 type S3BackupConfig struct {
-	Endpoint        string `json:"endpoint"`
-	Region          string `json:"region"`
-	Bucket          string `json:"bucket"`
-	Prefix          string `json:"prefix"`
-	AccessKeyID     string `json:"accessKeyId"`
-	SecretAccessKey string `json:"secretAccessKey"`
-	LastSyncTime    string `json:"lastSyncTime,omitempty"`
-	LastSyncSummary string `json:"lastSyncSummary,omitempty"`
+	Endpoint        string            `json:"endpoint"`
+	Region          string            `json:"region"`
+	Bucket          string            `json:"bucket"`
+	Prefix          string            `json:"prefix"`
+	AccessKeyID     string            `json:"accessKeyId"`
+	SecretAccessKey string            `json:"secretAccessKey"`
+	LastSyncTime    string            `json:"lastSyncTime,omitempty"`
+	LastSyncSummary string            `json:"lastSyncSummary,omitempty"`
+	SyncedMemos     map[string]string `json:"syncedMemos,omitempty"` // memoName -> updateTime from last sync
 }
 
 // Config persists local desktop client settings and credentials.

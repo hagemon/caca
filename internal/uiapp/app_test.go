@@ -104,11 +104,25 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatal("expected calExpanded to stay true when returning from editor")
 	}
 
-	// 5. Settings modal: General, Language (switch to English), Appearance (switch accent), About.
+	// 5. Settings modal: General, Language (switch to English), Appearance (switch accent), Cloud, About.
 	app.settingsOpen.Set(true)
 	tt.Frame()
 	if _, ok := tt.Find("退出登录"); !ok {
 		t.Fatal("expected sign out button in General settings tab")
+	}
+	if _, ok := tt.Find("快速笔记"); !ok {
+		t.Fatal("expected '快速笔记' label in General settings tab")
+	}
+	if _, ok := tt.Find("点击设置快捷键"); !ok {
+		t.Fatal("expected '点击设置快捷键' default label in General settings tab")
+	}
+	if _, ok := tt.Find("云端"); !ok {
+		t.Fatal("expected '云端' tab in Settings sidebar")
+	}
+
+	// Verify Option/Alt+letter macOS dead-key physical fallback in accelerator recorder.
+	if got := keyEventToAccelerator(ui.KeyEvent{Key: ui.KeyUnknown, Physical: ui.KeyN, Mods: ui.Alt}); got != "Alt+N" {
+		t.Fatalf("expected Alt+N via Physical fallback, got %q", got)
 	}
 
 	app.settingsTab.Set("appearance")
@@ -128,11 +142,19 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	app.settingsTab.Set("backup")
 	tt.Frame()
 	if _, ok := tt.Find("S3兼容服务"); !ok {
-		t.Fatal("expected 'S3兼容服务' subtitle in Backup settings tab")
+		t.Fatal("expected 'S3兼容服务' subtitle in Cloud settings tab")
 	}
 	if _, ok := tt.Find("立即同步"); !ok {
-		t.Fatal("expected Sync now button in Backup settings tab")
+		t.Fatal("expected Sync now button in Cloud settings tab")
 	}
+	// Verify primary button spinner renders cleanly during syncing.
+	app.s3Syncing.Set(true)
+	tt.Frame()
+	if _, ok := tt.Find("同步中..."); !ok {
+		t.Fatal("expected syncing label when s3Syncing is true")
+	}
+	app.s3Syncing.Set(false)
+	tt.Frame()
 
 	app.settingsTab.Set("about")
 	tt.Frame()
@@ -163,7 +185,7 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatal("expected Publish button in quick capture window")
 	}
 
-	// 5d. Editor top-right Date Picker shows chosen date and updates it cleanly.
+	// 5d. Editor top-right Date Picker & Todo/Done toggles (default OFF for new note).
 	app.openNewMemoEditor("2026-12-20")
 	tt.Frame()
 	if app.editorDate.Peek() != "2026-12-20" {
@@ -171,6 +193,21 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	}
 	if _, ok := tt.Find("2026-12-20"); !ok {
 		t.Fatal("expected date picker button displaying '2026-12-20' in editor top-right")
+	}
+	if len(memos.ExtractTags(app.editorContent.Peek())) != 0 {
+		t.Fatalf("expected todo/done off by default for new note, got content=%q", app.editorContent.Peek())
+	}
+	app.toggleEditorStatus("todo")
+	if tags := memos.ExtractTags(app.editorContent.Peek()); len(tags) != 1 || tags[0] != "todo" {
+		t.Fatalf("expected #todo after clicking todo in editor, got %v", tags)
+	}
+	app.toggleEditorStatus("done")
+	if tags := memos.ExtractTags(app.editorContent.Peek()); len(tags) != 1 || tags[0] != "done" {
+		t.Fatalf("expected #done (replacing #todo) in editor, got %v", tags)
+	}
+	app.toggleEditorStatus("done")
+	if tags := memos.ExtractTags(app.editorContent.Peek()); len(tags) != 0 {
+		t.Fatalf("expected status tags cleared on second click, got %v", tags)
 	}
 	app.closeEditor()
 	tt.Frame()

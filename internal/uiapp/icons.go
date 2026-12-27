@@ -82,6 +82,15 @@ func iconButton[V ui.StringValue](svg *ui.SVG, size float32, tooltip V, st s.Att
 }
 
 func (a *appModel) pixelSpinner(px float32) {
+	a.pixelSpinnerStyled(px, a.accentColor, colFlatFace, false)
+}
+
+// pixelSpinnerOnPrimary renders a high-contrast pixel spinner using accentFG on top of accent-filled primary buttons.
+func (a *appModel) pixelSpinnerOnPrimary(px float32) {
+	a.pixelSpinnerStyled(px, a.accentFG, colTransparent, true)
+}
+
+func (a *appModel) pixelSpinnerStyled(px float32, activeCol func() s.Color, idleCol s.Color, onPrimary bool) {
 	gap := max(float32(1), float32(math.Round(float64(px*0.28))))
 	phase := ui.Loop(680*time.Millisecond, ui.Linear)
 	order := [3][3]int{
@@ -104,20 +113,23 @@ func (a *appModel) pixelSpinner(px float32) {
 						s.Size(s.Px(px), s.Px(px)),
 						s.Radius(1),
 						s.Dynamic(func() s.Attr {
-							acc := a.accentColor()
+							fg := activeCol()
 							head := int(math.Floor(float64(phase.Get()*8))) % 8
 							dist := (head - idx + 8) % 8
 							switch dist {
 							case 0:
-								return s.Of(s.Background(acc), s.Opacity(1))
+								return s.Of(s.Background(fg), s.Opacity(1))
 							case 1:
-								return s.Of(s.Background(acc), s.Opacity(0.72))
+								return s.Of(s.Background(fg), s.Opacity(0.76))
 							case 2:
-								return s.Of(s.Background(acc), s.Opacity(0.40))
+								return s.Of(s.Background(fg), s.Opacity(0.46))
 							case 3:
-								return s.Of(s.Background(acc), s.Opacity(0.18))
+								return s.Of(s.Background(fg), s.Opacity(0.24))
 							default:
-								return s.Of(s.Background(colFlatFace), s.Opacity(1))
+								if onPrimary {
+									return s.Of(s.Background(fg), s.Opacity(0.14))
+								}
+								return s.Of(s.Background(idleCol), s.Opacity(1))
 							}
 						}),
 					)

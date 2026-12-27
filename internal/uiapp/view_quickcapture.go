@@ -65,7 +65,6 @@ func (a *appModel) openQuickCaptureWindow() {
 	existing := a.quickWin
 	a.mu.Unlock()
 	if existing != nil && !existing.IsDestroyed() {
-		mygo.App.Focus()
 		existing.Show()
 		existing.Focus()
 		a.postQuick(func() {
@@ -82,6 +81,7 @@ func (a *appModel) openQuickCaptureWindow() {
 		Height:            276,
 		MinWidth:          360,
 		MinHeight:         210,
+		Panel:             true,
 		AlwaysOnTop:       true,
 		TitleBarStyle:     mygo.TitleBarHidden,
 		TitleBarHeight:    36,
@@ -114,7 +114,6 @@ func (a *appModel) openQuickCaptureWindow() {
 	a.quickWin = qw
 	a.mu.Unlock()
 
-	mygo.App.Focus()
 	qw.Show()
 	qw.Focus()
 }
@@ -455,7 +454,7 @@ func (a *appModel) quickCaptureView() {
 				Label(a.trFn("quick.publish")).
 				OnClick(a.submitQuickCapture).
 				Children(func() {
-					ui.Show(a.quickSaving, func() { a.pixelSpinner(2.5) })
+					ui.Show(a.quickSaving, func() { a.pixelSpinnerOnPrimary(2.5) })
 					ui.Text(func() string {
 						if a.quickSaving.Get() {
 							return a.tr("editor.saving")

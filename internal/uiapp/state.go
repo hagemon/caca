@@ -37,11 +37,13 @@ type appModel struct {
 	client *memos.Client
 
 	mu                 sync.Mutex
+	appReady           bool
 	win                *mygo.Window
 	ctx                *ui.Context
 	quickWin           *mygo.Window
 	quickCtx           *ui.Context
 	registeredShortcut string
+	s3SyncedMemos      map[string]string
 	sseCancel          context.CancelFunc
 	loadSeq            uint64
 	monthSeq           uint64
@@ -188,9 +190,10 @@ func newAppModel(store *memos.Store) *appModel {
 	today := now.Format("2006-01-02")
 
 	return &appModel{
-		store:    store,
-		client:   memos.NewClient(cfg.ServerURL, cfg.AccessToken),
-		imgCache: map[string]*ui.Bitmap{},
+		store:         store,
+		client:        memos.NewClient(cfg.ServerURL, cfg.AccessToken),
+		imgCache:      map[string]*ui.Bitmap{},
+		s3SyncedMemos: maps.Clone(cfg.Backup.SyncedMemos),
 
 		themeMode:     ui.NewSignal(cfg.Theme),
 		accentID:      ui.NewSignal(cfg.Accent),
@@ -299,6 +302,12 @@ func newAppModel(store *memos.Store) *appModel {
 		confirmBtnLabel: ui.NewSignal("确定"),
 		confirmDanger:   ui.NewSignal(true),
 	}
+}
+
+func (a *appModel) setAppReady() {
+	a.mu.Lock()
+	a.appReady = true
+	a.mu.Unlock()
 }
 
 func (a *appModel) attachWindow(win *mygo.Window) {
@@ -425,6 +434,9 @@ func (a *appModel) normalizedStatusTags() (todo, done string) {
 }
 
 func (a *appModel) currentS3Config() memos.S3BackupConfig {
+	a.mu.Lock()
+	synced := maps.Clone(a.s3SyncedMemos)
+	a.mu.Unlock()
 	return memos.S3BackupConfig{
 		Endpoint:        strings.TrimSpace(a.s3Endpoint.Peek()),
 		Region:          strings.TrimSpace(a.s3Region.Peek()),
@@ -434,6 +446,7 @@ func (a *appModel) currentS3Config() memos.S3BackupConfig {
 		SecretAccessKey: strings.TrimSpace(a.s3SecretKey.Peek()),
 		LastSyncTime:    a.s3LastSyncTime.Peek(),
 		LastSyncSummary: a.s3LastSyncSummary.Peek(),
+		SyncedMemos:     synced,
 	}
 }
 
@@ -1069,12 +1082,20 @@ func (a *appModel) syncS3BackupNow() {
 			}
 			ts := res.SyncedAt.Format("2006-01-02 15:04")
 			summary := fmt.Sprintf("%d memos · %d files · %s", res.MemoCount+res.ArchivedCount, res.AttachmentCount, formatBytesShort(res.ArchiveBytes))
+			a.mu.Lock()
+			a.s3SyncedMemos = maps.Clone(res.SyncedMemos)
+			a.mu.Unlock()
 			a.s3LastSyncTime.Set(ts)
 			a.s3LastSyncSummary.Set(summary)
 			a.s3MsgOK.Set(true)
-			a.s3Msg.Set(a.trPeek("backup.synced"))
+			msg := a.trPeek("backup.synced")
+			if res.RestoredCount > 0 {
+				msg = a.trfPeek("backup.syncedRestored", res.RestoredCount)
+			}
+			a.s3Msg.Set(msg)
 			a.persistConfig()
-			a.toast(a.trPeek("backup.synced"))
+			a.toast(msg)
+			a.refreshAll()
 		})
 	}()
 }
@@ -1254,17 +1275,51 @@ func (a *appModel) openLightbox(urlStr, filename string) {
 	a.lightboxOpen.Set(true)
 }
 
-// applyGlobalShortcut registers or unregisters the global Quick Capture hotkey.
+// pauseGlobalShortcut temporarily unregisters the OS hotkey while the user is recording a new one.
+func (a *appModel) pauseGlobalShortcut() {
+	a.mu.Lock()
+	prev := a.registeredShortcut
+	ready := a.appReady
+	a.registeredShortcut = ""
+	a.mu.Unlock()
+	if ready && prev != "" {
+		mygo.GlobalShortcut.Unregister(prev)
+	}
+}
+
+// resumeGlobalShortcut re-registers the saved OS hotkey if recording was cancelled.
+func (a *appModel) resumeGlobalShortcut() {
+	acc := strings.TrimSpace(a.quickShortcut.Peek())
+	if acc == "" {
+		return
+	}
+	a.mu.Lock()
+	already := a.registeredShortcut
+	ready := a.appReady
+	a.mu.Unlock()
+	if !ready || already == acc {
+		return
+	}
+	if err := mygo.GlobalShortcut.Register(acc, func() {
+		a.openQuickCaptureWindow()
+	}); err == nil {
+		a.mu.Lock()
+		a.registeredShortcut = acc
+		a.mu.Unlock()
+	}
+}
+
+// applyGlobalShortcut registers or unregisters the OS-wide global Quick Note hotkey.
 // Disabled by default (empty acc); only registers when the user configures a shortcut.
 func (a *appModel) applyGlobalShortcut(acc string) error {
 	acc = strings.TrimSpace(acc)
 
 	a.mu.Lock()
 	prev := a.registeredShortcut
-	hasWin := a.win != nil
+	ready := a.appReady
 	a.mu.Unlock()
 
-	if hasWin && prev != "" {
+	if ready && prev != "" {
 		mygo.GlobalShortcut.Unregister(prev)
 		a.mu.Lock()
 		a.registeredShortcut = ""
@@ -1278,7 +1333,7 @@ func (a *appModel) applyGlobalShortcut(acc string) error {
 		return nil
 	}
 
-	if hasWin {
+	if ready {
 		if err := mygo.GlobalShortcut.Register(acc, func() {
 			a.openQuickCaptureWindow()
 		}); err != nil {
