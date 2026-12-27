@@ -1,8 +1,6 @@
 package backup
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -129,7 +127,13 @@ func newMockMemosServer(st *mockMemosState) *httptest.Server {
 	}))
 }
 
-func newMockS3Server(objects map[string][]byte, mu *sync.Mutex) *httptest.Server {
+type mockS3Store struct {
+	mu       sync.Mutex
+	objects  map[string][]byte
+	putCount map[string]int
+}
+
+func newMockS3Server(store *mockS3Store) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AKTEST/") {
@@ -141,32 +145,35 @@ func newMockS3Server(objects map[string][]byte, mu *sync.Mutex) *httptest.Server
 			_, _ = w.Write([]byte(`<ListBucketResult/>`))
 			return
 		}
-		if r.Method == http.MethodGet {
-			mu.Lock()
-			data, ok := objects[r.URL.Path]
-			mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			store.mu.Lock()
+			data, ok := store.objects[r.URL.Path]
+			store.mu.Unlock()
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write(data)
-			return
-		}
-		if r.Method == http.MethodPut {
+		case http.MethodPut:
 			data, _ := io.ReadAll(r.Body)
-			mu.Lock()
-			objects[r.URL.Path] = data
-			mu.Unlock()
+			store.mu.Lock()
+			store.objects[r.URL.Path] = data
+			store.putCount[r.URL.Path]++
+			store.mu.Unlock()
 			w.WriteHeader(http.StatusOK)
-			return
+		case http.MethodDelete:
+			store.mu.Lock()
+			delete(store.objects, r.URL.Path)
+			store.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-		w.WriteHeader(http.StatusMethodNotAllowed)
 	}))
 }
 
-func TestCloudSyncPushRestoreAndMerge(t *testing.T) {
-	// 1. Initial local Memos state with 1 memo, 1 attachment, 1 view.
+func TestObjectLevelCloudSyncIncrementalAndRestore(t *testing.T) {
 	st := &mockMemosState{
 		memos: []memos.Memo{
 			{
@@ -190,9 +197,11 @@ func TestCloudSyncPushRestoreAndMerge(t *testing.T) {
 	memosSrv := newMockMemosServer(st)
 	defer memosSrv.Close()
 
-	var s3Mu sync.Mutex
-	s3Objects := map[string][]byte{}
-	s3Srv := newMockS3Server(s3Objects, &s3Mu)
+	s3 := &mockS3Store{
+		objects:  map[string][]byte{},
+		putCount: map[string]int{},
+	}
+	s3Srv := newMockS3Server(s3)
 	defer s3Srv.Close()
 
 	cfg := memos.S3BackupConfig{
@@ -210,90 +219,94 @@ func TestCloudSyncPushRestoreAndMerge(t *testing.T) {
 	}
 
 	client := memos.NewClient(memosSrv.URL, "pat_test")
+
+	// 1. Initial full sync creates per-object files: index.json, memos/m1.md, views/v1.json, attachments/a1_pic.png.
 	res1, err := SyncToS3(ctx, client, "users/alice", cfg)
 	if err != nil {
-		t.Fatalf("initial SyncToS3 failed: %v", err)
+		t.Fatalf("SyncToS3 failed: %v", err)
 	}
-	if res1.MemoCount != 1 || res1.AttachmentCount != 1 || res1.ViewCount != 1 {
-		t.Fatalf("unexpected sync result: %+v", res1)
+	if res1.UploadedCount != 1 || res1.MemoCount != 1 || res1.AttachmentCount != 1 || res1.ViewCount != 1 {
+		t.Fatalf("unexpected res1: %+v", res1)
 	}
-
-	// Verify ONLY the single canonical caca-cloud-latest.zip object exists!
-	latestPath := "/my-bucket/caca-cloud/caca-cloud-latest.zip"
-	s3Mu.Lock()
-	if len(s3Objects) != 1 || len(s3Objects[latestPath]) == 0 {
-		t.Fatalf("expected single canonical object at %s, got %d objects", latestPath, len(s3Objects))
-	}
-	zipBytes := s3Objects[latestPath]
-	s3Mu.Unlock()
-
-	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
-	if err != nil {
-		t.Fatalf("invalid cloud zip: %v", err)
-	}
-	found := map[string]bool{}
-	for _, f := range zr.File {
-		found[f.Name] = true
-	}
-	for _, want := range []string{"manifest.json", "memos.json", "views.json", "attachments/a1_pic.png"} {
-		if !found[want] {
-			t.Fatalf("missing %s in zip entries %v", want, found)
+	for _, wantKey := range []string{
+		"/my-bucket/caca-cloud/index.json",
+		"/my-bucket/caca-cloud/memos/m1.md",
+		"/my-bucket/caca-cloud/views/v1.json",
+		"/my-bucket/caca-cloud/attachments/a1_pic.png",
+	} {
+		if _, ok := s3.objects[wantKey]; !ok {
+			t.Fatalf("expected object %s in S3 store, got keys %v", wantKey, s3.objects)
 		}
 	}
 
-	// 2. Simulate TOTAL LOCAL DATA LOSS (local Memos wiped!) -> clicking Sync restores everything!
+	cfg.MemoSyncMap = res1.MemoSyncMap
+	cfg.SyncedMemos = res1.SyncedMemos
+	cfg.ViewSyncMap = res1.ViewSyncMap
+	cfg.SyncedViews = res1.SyncedViews
+
+	// 2. Second full sync with NO changes transfers ZERO memo/attachment objects!
+	prevAttPuts := s3.putCount["/my-bucket/caca-cloud/attachments/a1_pic.png"]
+	prevMemoPuts := s3.putCount["/my-bucket/caca-cloud/memos/m1.md"]
+	resNoop, err := SyncToS3(ctx, client, "users/alice", cfg)
+	if err != nil {
+		t.Fatalf("noop SyncToS3 failed: %v", err)
+	}
+	if resNoop.UploadedCount != 0 || s3.putCount["/my-bucket/caca-cloud/attachments/a1_pic.png"] != prevAttPuts || s3.putCount["/my-bucket/caca-cloud/memos/m1.md"] != prevMemoPuts {
+		t.Fatalf("expected zero uploads when unchanged, got uploaded=%d", resNoop.UploadedCount)
+	}
+
+	// 3. Single-memo incremental update pushes ONLY memos/m1.md and NEVER re-uploads attachment!
+	edited := st.memos[0]
+	edited.Content = "hello updated #done"
+	edited.UpdateTime = "2026-12-27T10:10:00Z"
+	st.memos[0] = edited
+	delta, err := SyncSingleMemo(ctx, client, cfg, edited)
+	if err != nil {
+		t.Fatalf("SyncSingleMemo failed: %v", err)
+	}
+	if s3.putCount["/my-bucket/caca-cloud/memos/m1.md"] != prevMemoPuts+1 {
+		t.Fatalf("expected memos/m1.md to be uploaded once")
+	}
+	if s3.putCount["/my-bucket/caca-cloud/attachments/a1_pic.png"] != prevAttPuts {
+		t.Fatalf("expected existing attachment NOT to be re-uploaded")
+	}
+	if !strings.Contains(string(s3.objects["/my-bucket/caca-cloud/memos/m1.md"]), "hello updated #done") {
+		t.Fatalf("expected updated markdown content in memos/m1.md")
+	}
+	cfg.MemoSyncMap = delta.MemoSyncMap
+	cfg.SyncedMemos = delta.SyncedMemos
+
+	// 4. Simulate TOTAL LOCAL DATA LOSS -> SyncToS3 restores memo + attachment + view and maps new UID back to syncId "m1"!
 	st.mu.Lock()
 	st.memos = nil
 	st.views = nil
 	st.attachments = map[string][]byte{}
 	st.mu.Unlock()
 
-	cfg.SyncedMemos = res1.SyncedMemos
-	res2, err := SyncToS3(ctx, client, "users/alice", cfg)
+	resRestore, err := SyncToS3(ctx, client, "users/alice", cfg)
 	if err != nil {
 		t.Fatalf("restore SyncToS3 failed: %v", err)
 	}
-	if res2.RestoredCount != 1 || res2.RestoredViews != 1 || res2.MemoCount != 1 || res2.AttachmentCount != 1 {
-		t.Fatalf("expected full restore of 1 memo + 1 attachment + 1 view, got %+v", res2)
+	if resRestore.RestoredCount != 1 || resRestore.RestoredViews != 1 {
+		t.Fatalf("expected 1 memo + 1 view restored, got %+v", resRestore)
 	}
 	st.mu.Lock()
-	if len(st.memos) != 1 || st.memos[0].Content != "hello #todo" || !st.memos[0].Pinned || len(st.memos[0].Attachments) != 1 {
-		t.Fatalf("unexpected restored local memo: %+v", st.memos)
+	if len(st.memos) != 1 || st.memos[0].Content != "hello updated #done" || !st.memos[0].Pinned || len(st.memos[0].Attachments) != 1 {
+		t.Fatalf("unexpected restored memo: %+v", st.memos)
 	}
-	if len(st.views) != 1 || st.views[0].Title != "工作" {
-		t.Fatalf("unexpected restored local views: %+v", st.views)
-	}
+	restoredName := st.memos[0].Name
 	st.mu.Unlock()
-
-	// 3. Simulate intentional deletion of 1 memo when another memo still exists -> propagates to cloud.
-	st.mu.Lock()
-	st.memos = append(st.memos, memos.Memo{
-		Name:       "memos/m2",
-		Content:    "keep me",
-		Visibility: "PRIVATE",
-		State:      "NORMAL",
-		CreateTime: "2026-12-27T11:00:00Z",
-		UpdateTime: "2026-12-27T11:00:00Z",
-	})
-	st.mu.Unlock()
-
-	cfg.SyncedMemos = res2.SyncedMemos
-	res3, err := SyncToS3(ctx, client, "users/alice", cfg)
-	if err != nil || res3.MemoCount != 2 {
-		t.Fatalf("expected 2 memos synced, got res=%+v err=%v", res3, err)
+	if resRestore.MemoSyncMap[restoredName] != "m1" {
+		t.Fatalf("expected restored memo %q to map back to syncId 'm1', got %q", restoredName, resRestore.MemoSyncMap[restoredName])
 	}
 
-	// Delete the first memo intentionally on local server.
-	st.mu.Lock()
-	st.memos = st.memos[1:]
-	st.mu.Unlock()
-
-	cfg.SyncedMemos = res3.SyncedMemos
-	res4, err := SyncToS3(ctx, client, "users/alice", cfg)
-	if err != nil {
-		t.Fatalf("delete-propagation SyncToS3 failed: %v", err)
+	// 5. Deleting a single memo deletes ONLY memos/m1.md on cloud!
+	cfg.MemoSyncMap = resRestore.MemoSyncMap
+	cfg.SyncedMemos = resRestore.SyncedMemos
+	if _, err := DeleteSingleMemo(ctx, cfg, restoredName); err != nil {
+		t.Fatalf("DeleteSingleMemo failed: %v", err)
 	}
-	if res4.RestoredCount != 0 || res4.MemoCount != 1 {
-		t.Fatalf("expected intentional delete to propagate (1 memo left, 0 restored), got %+v", res4)
+	if _, stillThere := s3.objects["/my-bucket/caca-cloud/memos/m1.md"]; stillThere {
+		t.Fatal("expected memos/m1.md to be deleted from cloud")
 	}
 }

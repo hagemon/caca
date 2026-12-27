@@ -76,7 +76,7 @@ func (a *appModel) view() {
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyR, func() {
 		if a.loggedIn.Peek() && !a.editorOpen.Peek() {
-			a.refreshAll()
+			a.manualRefresh()
 		}
 	})
 

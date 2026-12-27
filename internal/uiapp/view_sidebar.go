@@ -52,6 +52,18 @@ func (a *appModel) sidebarView(progress *ui.Animated) {
 					ui.Text("Caca").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(colText))
 				}
 				ui.Spacer()
+				ui.ButtonBase().Style(stIconBtn).
+					Label(a.trFn("nav.refresh")).
+					Tooltip(a.trFn("nav.refresh")).
+					Disabled(a.s3Syncing).
+					OnClick(a.manualRefresh).
+					Children(func() {
+						ui.Show(
+							a.s3Syncing,
+							func() { a.pixelSpinner(2.5) },
+							func() { ui.Icon(icRefresh).Style(s.Size(14, 14)) },
+						)
+					})
 				iconButton(icSidebar, 15, a.trFn("nav.hideSidebar"), stIconBtn, a.toggleSidebar)
 			})
 

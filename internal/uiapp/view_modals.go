@@ -100,14 +100,15 @@ func (a *appModel) submitViewModal() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
+		var savedView memos.MemoView
 		var err error
 		if editName == "" {
-			_, err = a.client.CreateMemoView(ctx, userName, memos.MemoView{
+			savedView, err = a.client.CreateMemoView(ctx, userName, memos.MemoView{
 				Title:  title,
 				Filter: filter,
 			})
 		} else {
-			_, err = a.client.UpdateMemoView(ctx, memos.MemoView{
+			savedView, err = a.client.UpdateMemoView(ctx, memos.MemoView{
 				Name:   editName,
 				Title:  title,
 				Filter: filter,
@@ -122,6 +123,7 @@ func (a *appModel) submitViewModal() {
 			a.viewModalOpen.Set(false)
 			a.toast(a.trPeek("view.saved"))
 			a.refreshAll()
+			a.cloudSyncViewAsync(savedView)
 		})
 	}()
 }
@@ -147,6 +149,7 @@ func (a *appModel) confirmDeleteView(v memos.MemoView) {
 					}
 					a.toast(a.trPeek("view.deleted"))
 					a.loadStatsAndViews()
+					a.cloudDeleteViewAsync(v.Name)
 				})
 			}()
 		},

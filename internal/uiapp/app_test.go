@@ -56,6 +56,9 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if _, ok := tt.Find("日历"); !ok {
 		t.Fatal("expected Calendar nav in sidebar")
 	}
+	if _, ok := tt.Find("刷新"); !ok {
+		t.Fatal("expected manual Refresh button in sidebar top-right")
+	}
 	if _, ok := tt.Find("新建"); !ok {
 		t.Fatal("expected single New button in header")
 	}

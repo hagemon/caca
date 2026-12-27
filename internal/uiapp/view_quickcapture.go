@@ -226,9 +226,11 @@ func (a *appModel) submitQuickCapture() {
 			a.closeQuickCaptureWindow()
 		})
 		if err == nil {
+			createdName := created.Name
 			a.post(func() {
 				a.refreshAll()
 				a.toast(a.trPeek("editor.published"))
+				a.cloudSyncMemoAsync(createdName)
 			})
 		}
 	}()

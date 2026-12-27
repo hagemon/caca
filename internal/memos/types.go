@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// S3BackupConfig stores S3-compatible cloud sync endpoint settings.
+// S3BackupConfig stores S3-compatible object-level cloud sync settings and ID mappings.
 type S3BackupConfig struct {
 	Endpoint        string            `json:"endpoint"`
 	Region          string            `json:"region"`
@@ -16,7 +16,18 @@ type S3BackupConfig struct {
 	SecretAccessKey string            `json:"secretAccessKey"`
 	LastSyncTime    string            `json:"lastSyncTime,omitempty"`
 	LastSyncSummary string            `json:"lastSyncSummary,omitempty"`
-	SyncedMemos     map[string]string `json:"syncedMemos,omitempty"` // memoName -> updateTime from last sync
+	SyncedMemos     map[string]string `json:"syncedMemos,omitempty"` // syncId -> updateTime from last sync
+	MemoSyncMap     map[string]string `json:"memoSyncMap,omitempty"` // localMemoName -> syncId
+	ViewSyncMap     map[string]string `json:"viewSyncMap,omitempty"` // localViewName -> syncId
+	SyncedViews     map[string]bool   `json:"syncedViews,omitempty"` // syncId -> true
+}
+
+// IsConfigured reports whether minimum S3 endpoint credentials are present for cloud sync.
+func (c S3BackupConfig) IsConfigured() bool {
+	return strings.TrimSpace(c.Endpoint) != "" &&
+		strings.TrimSpace(c.Bucket) != "" &&
+		strings.TrimSpace(c.AccessKeyID) != "" &&
+		strings.TrimSpace(c.SecretAccessKey) != ""
 }
 
 // Config persists local desktop client settings and credentials.
