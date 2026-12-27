@@ -1,0 +1,258 @@
+package uiapp
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"caca/internal/memos"
+)
+
+func TestCacaSunbeamV2Flows(t *testing.T) {
+	store, err := memos.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newAppModel(store)
+
+	tt := ui.NewTester(app.view, 1120, 740)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. Login screen renders cleanly.
+	if _, ok := tt.Find("登录"); !ok {
+		t.Fatal("expected Login button on initial screen")
+	}
+
+	// 2. Logged-in workspace on default Split Calendar.
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	todayKey := time.Now().Format("2006-01-02")
+	sampleMemo := memos.Memo{
+		Name:       "memos/m1",
+		Content:    "# 高斯积分\n行内 $E = mc^2$ 与块级：\n\n$$\n\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$\n\n- [ ] 喂 Caca\n\n#鹦鹉",
+		Visibility: "PRIVATE",
+		State:      "NORMAL",
+		Pinned:     true,
+		CreateTime: nowStr,
+		Property:   memos.MemoProperty{Title: "高斯积分"},
+		Tags:       []string{"鹦鹉"},
+	}
+	app.loggedIn.Set(true)
+	app.serverURL.Set("https://memos.hagemon.org")
+	app.currentUser.Set(memos.User{Name: "users/hagemon", Username: "hagemon"})
+	app.calCounts.Set(map[string]int{todayKey: 1})
+	app.monthByDay.Set(map[string][]memos.Memo{todayKey: {sampleMemo}})
+	app.memoViews.Set([]memos.MemoView{
+		{Name: "users/hagemon/views/v1", Title: "生活", Filter: `tag in ['personal']`},
+	})
+	app.tagStats.Set([]tagStat{{Name: "鹦鹉", Count: 1}})
+	app.memosList.Set([]memos.Memo{sampleMemo})
+	tt.Frame()
+
+	if _, ok := tt.Find("日历"); !ok {
+		t.Fatal("expected Calendar nav in sidebar")
+	}
+	if _, ok := tt.Find("新建"); !ok {
+		t.Fatal("expected single New button in header")
+	}
+
+	// 2b. Double-clicking the rendered memo card enters Editor directly!
+	if box, ok := tt.Find("高斯积分"); ok {
+		pt := ui.Point{X: box.X + 8, Y: box.Y + box.H/2}
+		tt.ClickCount(pt, 2)
+		tt.Frame()
+		if !app.editorOpen.Peek() {
+			t.Fatal("expected double-clicking memo card text to open editor")
+		}
+		app.closeEditor()
+		tt.Frame()
+	}
+
+	// 3. Clicking the already-selected day toggles to whole month (calDay becomes "").
+	app.toggleCalendarDay(todayKey)
+	if app.calDay.Peek() != "" {
+		t.Fatalf("expected clicking selected day again to clear calDay for whole month, got %q", app.calDay.Peek())
+	}
+	app.toggleCalendarDay(todayKey)
+	if app.calDay.Peek() != todayKey {
+		t.Fatalf("expected clicking day again to re-select %q, got %q", todayKey, app.calDay.Peek())
+	}
+
+	// 4. Expand Full Calendar -> enter Editor -> close Editor -> stays Expanded!
+	app.calExpanded.Set(true)
+	tt.Frame()
+	if _, ok := tt.Find("高斯积分"); !ok {
+		t.Fatal("expected inline memo title inside expanded full calendar cell")
+	}
+	app.openEditMemoEditor(sampleMemo)
+	tt.Frame()
+	if _, ok := tt.Find("图片"); !ok {
+		t.Fatal("expected Image button in dedicated split editor")
+	}
+	app.addEditorTag("数学")
+	tt.Frame()
+	if _, ok := tt.Find("#数学"); !ok {
+		t.Fatal("expected custom tag chip '#数学' in editor")
+	}
+	app.closeEditor()
+	tt.Frame()
+	if !app.calExpanded.Peek() {
+		t.Fatal("expected calExpanded to stay true when returning from editor")
+	}
+
+	// 5. Settings modal: General, Language (switch to English), Appearance (switch accent), About.
+	app.settingsOpen.Set(true)
+	tt.Frame()
+	if _, ok := tt.Find("退出登录"); !ok {
+		t.Fatal("expected sign out button in General settings tab")
+	}
+
+	app.settingsTab.Set("appearance")
+	tt.Frame()
+	app.setAccentID("sunbeam")
+	app.setAccentID("pine")
+
+	app.settingsTab.Set("language")
+	tt.Frame()
+	app.setLanguage("en")
+	tt.Frame()
+	if _, ok := tt.Find("Settings"); !ok {
+		t.Fatal("expected English UI after switching language to en")
+	}
+	app.setLanguage("zh-CN")
+
+	app.settingsTab.Set("backup")
+	tt.Frame()
+	if _, ok := tt.Find("S3兼容服务"); !ok {
+		t.Fatal("expected 'S3兼容服务' subtitle in Backup settings tab")
+	}
+	if _, ok := tt.Find("立即同步"); !ok {
+		t.Fatal("expected Sync now button in Backup settings tab")
+	}
+
+	app.settingsTab.Set("about")
+	tt.Frame()
+	if _, ok := tt.Find("v" + appVersion); !ok {
+		t.Fatal("expected version in About settings tab")
+	}
+	if _, ok := tt.Find("检查更新"); !ok {
+		t.Fatal("expected Check for updates button in About settings tab")
+	}
+	app.settingsOpen.Set(false)
+
+	// 5b. Global Quick Capture shortcut is DISABLED by default, and persists when configured.
+	if app.quickShortcut.Peek() != "" {
+		t.Fatalf("expected global shortcut disabled by default, got %q", app.quickShortcut.Peek())
+	}
+	if err := app.applyGlobalShortcut("Cmd+Shift+M"); err != nil {
+		t.Fatalf("applyGlobalShortcut: %v", err)
+	}
+	if app.quickShortcut.Peek() != "Cmd+Shift+M" {
+		t.Fatalf("expected quickShortcut 'Cmd+Shift+M', got %q", app.quickShortcut.Peek())
+	}
+
+	// 5c. Quick Capture mini window view renders cleanly.
+	qtt := ui.NewTester(app.quickCaptureView, 460, 276)
+	defer qtt.Close()
+	qtt.Frame()
+	if _, ok := qtt.Find("发布"); !ok {
+		t.Fatal("expected Publish button in quick capture window")
+	}
+
+	// 5d. Editor top-right Date Picker shows chosen date and updates it cleanly.
+	app.openNewMemoEditor("2026-12-20")
+	tt.Frame()
+	if app.editorDate.Peek() != "2026-12-20" {
+		t.Fatalf("expected editorDate '2026-12-20', got %q", app.editorDate.Peek())
+	}
+	if _, ok := tt.Find("2026-12-20"); !ok {
+		t.Fatal("expected date picker button displaying '2026-12-20' in editor top-right")
+	}
+	app.closeEditor()
+	tt.Frame()
+
+	// 5e. Clipboard image paste uploads via Memos official /api/attachments endpoint.
+	attSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/attachments" {
+			_ = json.NewEncoder(w).Encode(memos.Attachment{
+				Name:     "attachments/att-pasted-1",
+				Filename: "pasted.png",
+				Type:     "image/png",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer attSrv.Close()
+	app.client = memos.NewClient(attSrv.URL, "tok")
+	app.openNewMemoEditor(todayKey)
+	app.readClipboardImage = func() []byte { return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a} }
+	if !app.handleEditorPaste("") {
+		t.Fatal("expected handleEditorPaste to consume pasted PNG image")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(app.editorAttachments.Peek()) == 0 && time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(app.editorAttachments.Peek()) != 1 || app.editorAttachments.Peek()[0].Name != "attachments/att-pasted-1" {
+		t.Fatalf("expected uploaded pasted attachment, got %+v", app.editorAttachments.Peek())
+	}
+	app.readClipboardImage = nil
+	app.closeEditor()
+	tt.Frame()
+
+	// 5f. Calendar double-click on empty day opens new memo editor for that date.
+	app.calExpanded.Set(true)
+	app.monthByDay.Set(map[string][]memos.Memo{})
+	tt.Frame()
+	targetDay := time.Date(app.calYear.Peek(), time.Month(app.calMonth.Peek()), 15, 0, 0, 0, 0, time.Local).Format("2006-01-02")
+	box, ok := tt.Find(targetDay)
+	if !ok {
+		t.Fatalf("expected calendar cell button for %s", targetDay)
+	}
+	pt := ui.Point{X: box.X + 40, Y: box.Y + 40}
+	tt.ClickCount(pt, 1)
+	tt.ClickCount(pt, 2)
+	tt.Frame()
+	if !app.editorOpen.Peek() {
+		t.Fatal("expected double-clicking empty area of day cell in calendar to open new memo editor")
+	}
+	if app.editorMemoName.Peek() != "" || app.editorDate.Peek() != targetDay {
+		t.Fatalf("expected new memo for %s, got name=%q date=%q", targetDay, app.editorMemoName.Peek(), app.editorDate.Peek())
+	}
+	app.closeEditor()
+	tt.Frame()
+
+	// 6. Mutually exclusive Todo / Done status tag toggling.
+	app.toggleMemoStatus(sampleMemo, "todo")
+	got1 := app.memosList.Peek()[0]
+	if !memoHasTag(got1, "todo") || memoHasTag(got1, "done") {
+		t.Fatalf("expected #todo set and #done unset, got tags=%v content=%q", got1.Tags, got1.Content)
+	}
+	app.toggleMemoStatus(got1, "done")
+	got2 := app.memosList.Peek()[0]
+	if memoHasTag(got2, "todo") || !memoHasTag(got2, "done") {
+		t.Fatalf("expected #done set and #todo cleared, got tags=%v content=%q", got2.Tags, got2.Content)
+	}
+	app.toggleMemoStatus(got2, "done")
+	got3 := app.memosList.Peek()[0]
+	if memoHasTag(got3, "todo") || memoHasTag(got3, "done") {
+		t.Fatalf("expected both status tags cleared on second click, got tags=%v content=%q", got3.Tags, got3.Content)
+	}
+
+	// 7. Calendar expanded state & global shortcut persist across restarts.
+	app.setCalendarExpanded(true)
+	time.Sleep(40 * time.Millisecond)
+	reloaded := newAppModel(store)
+	if !reloaded.calExpanded.Peek() {
+		t.Fatal("expected calExpanded=true to be persisted and restored on next launch")
+	}
+	if reloaded.quickShortcut.Peek() != "Cmd+Shift+M" {
+		t.Fatalf("expected quickShortcut persisted as 'Cmd+Shift+M', got %q", reloaded.quickShortcut.Peek())
+	}
+}

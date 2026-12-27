@@ -1,0 +1,1356 @@
+package uiapp
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"caca/internal/backup"
+	"caca/internal/memos"
+	"caca/internal/updater"
+)
+
+type navKind string
+
+const (
+	navCalendar navKind = "calendar"
+	navTimeline navKind = "timeline"
+	navView     navKind = "view"
+	navTag      navKind = "tag"
+)
+
+type tagStat struct {
+	Name  string
+	Count int
+}
+
+type appModel struct {
+	store  *memos.Store
+	client *memos.Client
+
+	mu                 sync.Mutex
+	win                *mygo.Window
+	ctx                *ui.Context
+	quickWin           *mygo.Window
+	quickCtx           *ui.Context
+	registeredShortcut string
+	sseCancel          context.CancelFunc
+	loadSeq            uint64
+	monthSeq           uint64
+
+	// Optional clipboard read hooks (defaults to mygo.Clipboard; injectable in unit tests).
+	readClipboardImage func() []byte
+	readClipboardFiles func() ([]string, error)
+
+	// Guard so double-clicking a memo card does not also trigger empty-area double-click new memo.
+	lastCardDblClick time.Time
+
+	// Image bitmap cache (keyed by resolved URL).
+	imgMu    sync.Mutex
+	imgCache map[string]*ui.Bitmap
+
+	// Persistent appearance / layout signals.
+	themeMode     *ui.Signal[string]
+	accentID      *ui.Signal[string]
+	language      *ui.Signal[string]
+	sidebarHidden *ui.Signal[bool]
+	sidebarWidth  *ui.Signal[float32]
+	winMaximized  *ui.Signal[bool]
+	todoTag       *ui.Signal[string]
+	doneTag       *ui.Signal[string]
+
+	// Auth & Login form signals.
+	loggedIn        *ui.Signal[bool]
+	autoLoggingIn   *ui.Signal[bool]
+	currentUser     *ui.Signal[memos.User]
+	instanceVersion *ui.Signal[string]
+	serverURL       *ui.Signal[string]
+
+	loginURL      *ui.Signal[string]
+	loginToken    *ui.Signal[string]
+	loginUsername *ui.Signal[string]
+	loginPassword *ui.Signal[string]
+	loginShowTok  *ui.Signal[bool]
+	loginShowPwd  *ui.Signal[bool]
+	loginBusy     *ui.Signal[bool]
+	loginError    *ui.Signal[string]
+
+	// Navigation & Filter state.
+	activeNav      *ui.Signal[navKind]
+	activeViewName *ui.Signal[string]
+	activeTag      *ui.Signal[string]
+	searchQuery    *ui.Signal[string]
+
+	// Calendar state (default nav; calExpanded is persisted across launches!).
+	calYear     *ui.Signal[int]
+	calMonth    *ui.Signal[int]    // 1..12
+	calDay      *ui.Signal[string] // "YYYY-MM-DD" or "" for entire month
+	calExpanded *ui.Signal[bool]
+	calCounts   *ui.Signal[map[string]int]
+	monthByDay  *ui.Signal[map[string][]memos.Memo]
+
+	// Loaded server data.
+	memosLoading *ui.Signal[bool]
+	memosError   *ui.Signal[string]
+	memosList    *ui.Signal[[]memos.Memo]
+	nextPageTok  *ui.Signal[string]
+	loadingMore  *ui.Signal[bool]
+	memoViews    *ui.Signal[[]memos.MemoView]
+	tagStats     *ui.Signal[[]tagStat]
+
+	// Dedicated Split Markdown Editor state.
+	editorOpen        *ui.Signal[bool]
+	editorMemoName    *ui.Signal[string]
+	editorContent     *ui.Signal[string]
+	editorVisibility  *ui.Signal[string]
+	editorPinned      *ui.Signal[bool]
+	editorDate        *ui.Signal[string] // "YYYY-MM-DD" selected in editor date picker
+	editorOrigDate    *ui.Signal[string] // original date when editing an existing memo
+	editorOrigTime    time.Time          // original timestamp when editing an existing memo
+	editorAttachments *ui.Signal[[]memos.Attachment]
+	editorTagInput    *ui.Signal[string]
+	editorSaving      *ui.Signal[bool]
+	editorSavedMsg    *ui.Signal[string]
+	editorUploading   *ui.Signal[bool]
+	editorError       *ui.Signal[string]
+	editorAreaRef     *ui.TextAreaElement
+
+	// Global Shortcut & Floating Quick Capture mini-window state.
+	quickShortcut          *ui.Signal[string] // empty = disabled by default
+	quickShortcutRecording *ui.Signal[bool]
+	quickShortcutErr       *ui.Signal[string]
+	quickContent           *ui.Signal[string]
+	quickVisibility        *ui.Signal[string]
+	quickAttachments       *ui.Signal[[]memos.Attachment]
+	quickTagInput          *ui.Signal[string]
+	quickSaving            *ui.Signal[bool]
+	quickUploading         *ui.Signal[bool]
+	quickError             *ui.Signal[string]
+	quickAreaRef           *ui.TextAreaElement
+
+	// About tab GitHub release updater state.
+	updateChecking   *ui.Signal[bool]
+	updateInstalling *ui.Signal[bool]
+	updateProgress   *ui.Signal[string]
+	updateResult     *ui.Signal[updater.CheckResult]
+
+	// Custom View create/edit modal signals.
+	viewModalOpen   *ui.Signal[bool]
+	viewModalName   *ui.Signal[string]
+	viewModalTitle  *ui.Signal[string]
+	viewModalFilter *ui.Signal[string]
+	viewModalError  *ui.Signal[string]
+	viewModalBusy   *ui.Signal[bool]
+
+	// Settings modal signals.
+	settingsOpen *ui.Signal[bool]
+	settingsTab  *ui.Signal[string] // general | language | appearance | backup | about
+
+	// S3 Backup settings & sync state.
+	s3Endpoint        *ui.Signal[string]
+	s3Region          *ui.Signal[string]
+	s3Bucket          *ui.Signal[string]
+	s3Prefix          *ui.Signal[string]
+	s3AccessKey       *ui.Signal[string]
+	s3SecretKey       *ui.Signal[string]
+	s3LastSyncTime    *ui.Signal[string]
+	s3LastSyncSummary *ui.Signal[string]
+	s3Testing         *ui.Signal[bool]
+	s3Syncing         *ui.Signal[bool]
+	s3Msg             *ui.Signal[string]
+	s3MsgOK           *ui.Signal[bool]
+
+	// Image lightbox preview modal signals.
+	lightboxOpen *ui.Signal[bool]
+	lightboxURL  *ui.Signal[string]
+	lightboxName *ui.Signal[string]
+
+	// Confirmation modal signals.
+	confirmOpen     *ui.Signal[bool]
+	confirmTitle    *ui.Signal[string]
+	confirmMessage  *ui.Signal[string]
+	confirmBtnLabel *ui.Signal[string]
+	confirmDanger   *ui.Signal[bool]
+	confirmAction   func()
+}
+
+func newAppModel(store *memos.Store) *appModel {
+	cfg := store.Load()
+	now := time.Now()
+	today := now.Format("2006-01-02")
+
+	return &appModel{
+		store:    store,
+		client:   memos.NewClient(cfg.ServerURL, cfg.AccessToken),
+		imgCache: map[string]*ui.Bitmap{},
+
+		themeMode:     ui.NewSignal(cfg.Theme),
+		accentID:      ui.NewSignal(cfg.Accent),
+		language:      ui.NewSignal(cfg.Language),
+		sidebarHidden: ui.NewSignal(cfg.SidebarHidden),
+		sidebarWidth:  ui.NewSignal(float32(cfg.SidebarWidth)),
+		winMaximized:  ui.NewSignal(false),
+		todoTag:       ui.NewSignal(cfg.TodoTag),
+		doneTag:       ui.NewSignal(cfg.DoneTag),
+
+		loggedIn:        ui.NewSignal(false),
+		autoLoggingIn:   ui.NewSignal(false),
+		currentUser:     ui.NewSignal(memos.User{}),
+		instanceVersion: ui.NewSignal(""),
+		serverURL:       ui.NewSignal(cfg.ServerURL),
+
+		loginURL:      ui.NewSignal(cfg.ServerURL),
+		loginToken:    ui.NewSignal(cfg.AccessToken),
+		loginUsername: ui.NewSignal(cfg.Username),
+		loginPassword: ui.NewSignal(cfg.Password),
+		loginShowTok:  ui.NewSignal(false),
+		loginShowPwd:  ui.NewSignal(false),
+		loginBusy:     ui.NewSignal(false),
+		loginError:    ui.NewSignal(""),
+
+		activeNav:      ui.NewSignal(navCalendar),
+		activeViewName: ui.NewSignal(""),
+		activeTag:      ui.NewSignal(""),
+		searchQuery:    ui.NewSignal(""),
+
+		calYear:     ui.NewSignal(now.Year()),
+		calMonth:    ui.NewSignal(int(now.Month())),
+		calDay:      ui.NewSignal(today),
+		calExpanded: ui.NewSignal(cfg.CalendarExpanded),
+		calCounts:   ui.NewSignalFunc(map[string]int{}, maps.Equal),
+		monthByDay:  ui.NewSignalFunc(map[string][]memos.Memo{}, nil),
+
+		memosLoading: ui.NewSignal(false),
+		memosError:   ui.NewSignal(""),
+		memosList:    ui.NewSignalFunc([]memos.Memo{}, nil),
+		nextPageTok:  ui.NewSignal(""),
+		loadingMore:  ui.NewSignal(false),
+		memoViews:    ui.NewSignalFunc([]memos.MemoView{}, nil),
+		tagStats:     ui.NewSignalFunc([]tagStat{}, nil),
+
+		editorOpen:        ui.NewSignal(false),
+		editorMemoName:    ui.NewSignal(""),
+		editorContent:     ui.NewSignal(""),
+		editorVisibility:  ui.NewSignal("PRIVATE"),
+		editorPinned:      ui.NewSignal(false),
+		editorDate:        ui.NewSignal(today),
+		editorOrigDate:    ui.NewSignal(""),
+		editorAttachments: ui.NewSignalFunc([]memos.Attachment{}, nil),
+		editorTagInput:    ui.NewSignal(""),
+		editorSaving:      ui.NewSignal(false),
+		editorSavedMsg:    ui.NewSignal(""),
+		editorUploading:   ui.NewSignal(false),
+		editorError:       ui.NewSignal(""),
+
+		quickShortcut:          ui.NewSignal(strings.TrimSpace(cfg.QuickCaptureShortcut)),
+		quickShortcutRecording: ui.NewSignal(false),
+		quickShortcutErr:       ui.NewSignal(""),
+		quickContent:           ui.NewSignal(""),
+		quickVisibility:        ui.NewSignal("PRIVATE"),
+		quickAttachments:       ui.NewSignalFunc([]memos.Attachment{}, nil),
+		quickTagInput:          ui.NewSignal(""),
+		quickSaving:            ui.NewSignal(false),
+		quickUploading:         ui.NewSignal(false),
+		quickError:             ui.NewSignal(""),
+
+		updateChecking:   ui.NewSignal(false),
+		updateInstalling: ui.NewSignal(false),
+		updateProgress:   ui.NewSignal(""),
+		updateResult:     ui.NewSignal(updater.CheckResult{}),
+
+		viewModalOpen:   ui.NewSignal(false),
+		viewModalName:   ui.NewSignal(""),
+		viewModalTitle:  ui.NewSignal(""),
+		viewModalFilter: ui.NewSignal(""),
+		viewModalError:  ui.NewSignal(""),
+		viewModalBusy:   ui.NewSignal(false),
+
+		settingsOpen: ui.NewSignal(false),
+		settingsTab:  ui.NewSignal("general"),
+
+		s3Endpoint:        ui.NewSignal(cfg.Backup.Endpoint),
+		s3Region:          ui.NewSignal(cfg.Backup.Region),
+		s3Bucket:          ui.NewSignal(cfg.Backup.Bucket),
+		s3Prefix:          ui.NewSignal(cfg.Backup.Prefix),
+		s3AccessKey:       ui.NewSignal(cfg.Backup.AccessKeyID),
+		s3SecretKey:       ui.NewSignal(cfg.Backup.SecretAccessKey),
+		s3LastSyncTime:    ui.NewSignal(cfg.Backup.LastSyncTime),
+		s3LastSyncSummary: ui.NewSignal(cfg.Backup.LastSyncSummary),
+		s3Testing:         ui.NewSignal(false),
+		s3Syncing:         ui.NewSignal(false),
+		s3Msg:             ui.NewSignal(""),
+		s3MsgOK:           ui.NewSignal(false),
+
+		lightboxOpen: ui.NewSignal(false),
+		lightboxURL:  ui.NewSignal(""),
+		lightboxName: ui.NewSignal(""),
+
+		confirmOpen:     ui.NewSignal(false),
+		confirmTitle:    ui.NewSignal(""),
+		confirmMessage:  ui.NewSignal(""),
+		confirmBtnLabel: ui.NewSignal("确定"),
+		confirmDanger:   ui.NewSignal(true),
+	}
+}
+
+func (a *appModel) attachWindow(win *mygo.Window) {
+	a.mu.Lock()
+	a.win = win
+	a.mu.Unlock()
+}
+
+func (a *appModel) attachContext(c *ui.Context) {
+	a.mu.Lock()
+	a.ctx = c
+	a.mu.Unlock()
+	a.applyContextTheme(a.themeMode.Peek())
+}
+
+func (a *appModel) post(fn func()) {
+	a.mu.Lock()
+	c := a.ctx
+	win := a.win
+	a.mu.Unlock()
+	if c != nil {
+		c.Post(fn)
+		return
+	}
+	if win != nil {
+		win.Update(fn)
+	}
+}
+
+func (a *appModel) toast(msg string) {
+	a.mu.Lock()
+	c := a.ctx
+	a.mu.Unlock()
+	if c != nil && msg != "" {
+		c.Toast(msg)
+	}
+}
+
+func (a *appModel) openURL(u string) {
+	a.mu.Lock()
+	c := a.ctx
+	a.mu.Unlock()
+	if c != nil && u != "" {
+		c.OpenURL(u)
+	}
+}
+
+func (a *appModel) applyContextTheme(mode string) {
+	a.mu.Lock()
+	c := a.ctx
+	qc := a.quickCtx
+	hasWin := a.win != nil
+	a.mu.Unlock()
+
+	if hasWin {
+		switch mode {
+		case "dark":
+			mygo.Theme.SetSource(mygo.ThemeDark)
+		case "light":
+			mygo.Theme.SetSource(mygo.ThemeLight)
+		default:
+			mygo.Theme.SetSource(mygo.ThemeSystem)
+		}
+	}
+	apply := func(target *ui.Context) {
+		if target == nil {
+			return
+		}
+		switch mode {
+		case "dark":
+			target.SetTheme(ui.DarkTheme())
+		case "light":
+			target.SetTheme(ui.LightTheme())
+		default:
+			target.SetTheme(nil)
+		}
+	}
+	apply(c)
+	apply(qc)
+}
+
+func (a *appModel) setThemeMode(mode string) {
+	if mode != "dark" && mode != "light" {
+		mode = "system"
+	}
+	a.themeMode.Set(mode)
+	a.applyContextTheme(mode)
+	a.persistConfig()
+}
+
+func (a *appModel) setAccentID(id string) {
+	a.accentID.Set(findAccent(id).ID)
+	a.persistConfig()
+}
+
+func (a *appModel) setLanguage(lang string) {
+	if lang != "zh-TW" && lang != "en" {
+		lang = "zh-CN"
+	}
+	a.language.Set(lang)
+	a.persistConfig()
+}
+
+func (a *appModel) toggleSidebar() {
+	a.sidebarHidden.Set(!a.sidebarHidden.Peek())
+	a.persistConfig()
+}
+
+func (a *appModel) persistSidebarWidth(w float32) {
+	a.sidebarWidth.Set(w)
+	a.persistConfig()
+}
+
+func (a *appModel) normalizedStatusTags() (todo, done string) {
+	todo = memos.SanitizeTag(a.todoTag.Peek())
+	if todo == "" {
+		todo = "todo"
+	}
+	done = memos.SanitizeTag(a.doneTag.Peek())
+	if done == "" {
+		done = "done"
+	}
+	return todo, done
+}
+
+func (a *appModel) currentS3Config() memos.S3BackupConfig {
+	return memos.S3BackupConfig{
+		Endpoint:        strings.TrimSpace(a.s3Endpoint.Peek()),
+		Region:          strings.TrimSpace(a.s3Region.Peek()),
+		Bucket:          strings.TrimSpace(a.s3Bucket.Peek()),
+		Prefix:          strings.TrimSpace(a.s3Prefix.Peek()),
+		AccessKeyID:     strings.TrimSpace(a.s3AccessKey.Peek()),
+		SecretAccessKey: strings.TrimSpace(a.s3SecretKey.Peek()),
+		LastSyncTime:    a.s3LastSyncTime.Peek(),
+		LastSyncSummary: a.s3LastSyncSummary.Peek(),
+	}
+}
+
+func (a *appModel) persistConfig() {
+	todo, done := a.normalizedStatusTags()
+	cfg := memos.Config{
+		ServerURL:            strings.TrimSpace(a.serverURL.Peek()),
+		AccessToken:          strings.TrimSpace(a.loginToken.Peek()),
+		Username:             strings.TrimSpace(a.loginUsername.Peek()),
+		Password:             a.loginPassword.Peek(),
+		Theme:                a.themeMode.Peek(),
+		Accent:               a.accentID.Peek(),
+		Language:             a.language.Peek(),
+		SidebarHidden:        a.sidebarHidden.Peek(),
+		SidebarWidth:         int(a.sidebarWidth.Peek()),
+		CalendarExpanded:     a.calExpanded.Peek(),
+		TodoTag:              todo,
+		DoneTag:              done,
+		QuickCaptureShortcut: strings.TrimSpace(a.quickShortcut.Peek()),
+		Backup:               a.currentS3Config(),
+	}
+	go func() {
+		_ = a.store.Save(cfg)
+	}()
+}
+
+func (a *appModel) tryAutoLogin() {
+	urlStr := strings.TrimSpace(a.loginURL.Peek())
+	tok := strings.TrimSpace(a.loginToken.Peek())
+	user := strings.TrimSpace(a.loginUsername.Peek())
+	pwd := a.loginPassword.Peek()
+	if urlStr == "" || (tok == "" && (user == "" || pwd == "")) {
+		return
+	}
+	a.autoLoggingIn.Set(true)
+	a.loginBusy.Set(true)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		u, prof, err := a.client.Login(ctx, urlStr, tok, user, pwd)
+		a.post(func() {
+			a.autoLoggingIn.Set(false)
+			a.loginBusy.Set(false)
+			if err != nil {
+				a.loginError.Set(err.Error())
+				return
+			}
+			a.onLoginSuccess(urlStr, u, prof)
+		})
+	}()
+}
+
+func (a *appModel) submitLogin() {
+	if a.loginBusy.Peek() {
+		return
+	}
+	urlStr := strings.TrimSpace(a.loginURL.Peek())
+	tok := strings.TrimSpace(a.loginToken.Peek())
+	user := strings.TrimSpace(a.loginUsername.Peek())
+	pwd := a.loginPassword.Peek()
+
+	if urlStr == "" {
+		a.loginError.Set("URL 不能为空")
+		return
+	}
+	if tok == "" && (user == "" || pwd == "") {
+		a.loginError.Set("请填写密钥或用户名与密码")
+		return
+	}
+
+	a.loginError.Set("")
+	a.loginBusy.Set(true)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		u, prof, err := a.client.Login(ctx, urlStr, tok, user, pwd)
+		a.post(func() {
+			a.loginBusy.Set(false)
+			if err != nil {
+				a.loginError.Set(err.Error())
+				return
+			}
+			a.onLoginSuccess(urlStr, u, prof)
+		})
+	}()
+}
+
+func (a *appModel) onLoginSuccess(urlStr string, u memos.User, prof memos.InstanceProfile) {
+	norm := memos.NormalizeServerURL(urlStr)
+	a.serverURL.Set(norm)
+	a.loginURL.Set(norm)
+	a.currentUser.Set(u)
+	a.instanceVersion.Set(prof.Version)
+	a.loginError.Set("")
+	a.loggedIn.Set(true)
+	a.editorOpen.Set(false)
+	a.persistConfig()
+
+	a.refreshAll()
+	a.startSSE()
+}
+
+func (a *appModel) signOut() {
+	a.stopSSE()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		a.client.SignOut(ctx)
+	}()
+	a.settingsOpen.Set(false)
+	a.editorOpen.Set(false)
+	a.loggedIn.Set(false)
+	a.currentUser.Set(memos.User{})
+	a.memosList.Set([]memos.Memo{})
+	a.memoViews.Set([]memos.MemoView{})
+	a.tagStats.Set([]tagStat{})
+	a.calCounts.Set(map[string]int{})
+	a.monthByDay.Set(map[string][]memos.Memo{})
+	a.loginToken.Set("")
+	a.loginPassword.Set("")
+	a.persistConfig()
+}
+
+func (a *appModel) startSSE() {
+	a.stopSSE()
+	ctx, cancel := context.WithCancel(context.Background())
+	a.mu.Lock()
+	a.sseCancel = cancel
+	a.mu.Unlock()
+
+	go func() {
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			var lastRefresh time.Time
+			_ = a.client.WatchSSE(ctx, func() {
+				if time.Since(lastRefresh) < 1200*time.Millisecond {
+					return
+				}
+				lastRefresh = time.Now()
+				a.post(func() {
+					if a.loggedIn.Peek() && !a.editorOpen.Peek() {
+						a.refreshAll()
+					}
+				})
+			})
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(6 * time.Second):
+			}
+		}
+	}()
+}
+
+func (a *appModel) stopSSE() {
+	a.mu.Lock()
+	cancel := a.sseCancel
+	a.sseCancel = nil
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (a *appModel) close() {
+	a.stopSSE()
+}
+
+func (a *appModel) refreshAll() {
+	a.loadStatsAndViews()
+	a.loadMemos(false)
+	if a.activeNav.Peek() == navCalendar && a.calExpanded.Peek() {
+		a.loadMonthMemos()
+	}
+}
+
+func (a *appModel) loadStatsAndViews() {
+	u := a.currentUser.Peek()
+	if u.Name == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		st, stErr := a.client.GetUserStats(ctx, u.Name)
+		views, vErr := a.client.ListMemoViews(ctx, u.Name)
+
+		dayCounts := make(map[string]int)
+		if stErr == nil {
+			for _, ts := range st.MemoCreatedTimestamps {
+				if t, err := time.Parse(time.RFC3339, ts); err == nil {
+					k := t.Local().Format("2006-01-02")
+					dayCounts[k]++
+				}
+			}
+		}
+		var tags []tagStat
+		if stErr == nil && len(st.TagCounts) > 0 {
+			tags = make([]tagStat, 0, len(st.TagCounts))
+			for k, v := range st.TagCounts {
+				tags = append(tags, tagStat{Name: k, Count: v})
+			}
+			sort.Slice(tags, func(i, j int) bool {
+				if tags[i].Count != tags[j].Count {
+					return tags[i].Count > tags[j].Count
+				}
+				return tags[i].Name < tags[j].Name
+			})
+		}
+
+		a.post(func() {
+			if stErr == nil {
+				a.calCounts.Set(dayCounts)
+				a.tagStats.Set(tags)
+			}
+			if vErr == nil {
+				a.memoViews.Set(views)
+			}
+		})
+	}()
+}
+
+func (a *appModel) loadMonthMemos() {
+	if !a.loggedIn.Peek() {
+		return
+	}
+	yr := a.calYear.Peek()
+	mo := a.calMonth.Peek()
+	startLocal := time.Date(yr, time.Month(mo), 1, 0, 0, 0, 0, time.Local)
+	endLocal := startLocal.AddDate(0, 1, 0)
+	filter := fmt.Sprintf(
+		`parent == null && created_ts >= timestamp("%s") && created_ts < timestamp("%s")`,
+		startLocal.UTC().Format(time.RFC3339),
+		endLocal.UTC().Format(time.RFC3339),
+	)
+	if q := strings.TrimSpace(a.searchQuery.Peek()); q != "" {
+		filter += fmt.Sprintf(` && content.contains("%s")`, strings.ReplaceAll(q, `"`, `\"`))
+	}
+
+	a.mu.Lock()
+	a.monthSeq++
+	seq := a.monthSeq
+	a.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		resp, err := a.client.ListMemos(ctx, memos.ListMemosOptions{
+			PageSize: 200,
+			Filter:   filter,
+			OrderBy:  "pinned desc, create_time desc",
+			State:    "NORMAL",
+		})
+		if err != nil {
+			return
+		}
+		grouped := make(map[string][]memos.Memo)
+		for _, m := range resp.Memos {
+			k := m.CreatedAt().Format("2006-01-02")
+			grouped[k] = append(grouped[k], m)
+		}
+		a.post(func() {
+			a.mu.Lock()
+			stale := seq != a.monthSeq
+			a.mu.Unlock()
+			if stale {
+				return
+			}
+			a.monthByDay.Set(grouped)
+		})
+	}()
+}
+
+func (a *appModel) buildCurrentListOptions(pageToken string) memos.ListMemosOptions {
+	nav := a.activeNav.Peek()
+	search := strings.TrimSpace(a.searchQuery.Peek())
+	var parts []string
+	parts = append(parts, "parent == null")
+
+	orderBy := "pinned desc, create_time desc"
+
+	switch nav {
+	case navCalendar:
+		dayStr := strings.TrimSpace(a.calDay.Peek())
+		if dayStr != "" {
+			if d, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
+				start := d.UTC().Format(time.RFC3339)
+				end := d.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
+				parts = append(parts, fmt.Sprintf(`created_ts >= timestamp("%s") && created_ts < timestamp("%s")`, start, end))
+			}
+		} else {
+			yr := a.calYear.Peek()
+			mo := a.calMonth.Peek()
+			startLocal := time.Date(yr, time.Month(mo), 1, 0, 0, 0, 0, time.Local)
+			endLocal := startLocal.AddDate(0, 1, 0)
+			parts = append(parts, fmt.Sprintf(`created_ts >= timestamp("%s") && created_ts < timestamp("%s")`, startLocal.UTC().Format(time.RFC3339), endLocal.UTC().Format(time.RFC3339)))
+		}
+		orderBy = "pinned desc, create_time desc"
+
+	case navView:
+		vName := a.activeViewName.Peek()
+		for _, v := range a.memoViews.Peek() {
+			if v.Name == vName && strings.TrimSpace(v.Filter) != "" {
+				parts = append(parts, "("+strings.TrimSpace(v.Filter)+")")
+				break
+			}
+		}
+
+	case navTag:
+		if tag := strings.TrimSpace(a.activeTag.Peek()); tag != "" {
+			escaped := strings.ReplaceAll(tag, `"`, `\"`)
+			parts = append(parts, fmt.Sprintf(`"%s" in tags`, escaped))
+		}
+	}
+
+	if search != "" {
+		escaped := strings.ReplaceAll(search, `"`, `\"`)
+		parts = append(parts, fmt.Sprintf(`content.contains("%s")`, escaped))
+	}
+
+	return memos.ListMemosOptions{
+		PageSize:  50,
+		PageToken: pageToken,
+		Filter:    strings.Join(parts, " && "),
+		OrderBy:   orderBy,
+		State:     "NORMAL",
+	}
+}
+
+func (a *appModel) loadMemos(appendPage bool) {
+	if !a.loggedIn.Peek() {
+		return
+	}
+	pageTok := ""
+	if appendPage {
+		pageTok = a.nextPageTok.Peek()
+		if pageTok == "" || a.loadingMore.Peek() {
+			return
+		}
+		a.loadingMore.Set(true)
+	} else {
+		a.memosLoading.Set(true)
+		a.memosError.Set("")
+	}
+
+	a.mu.Lock()
+	a.loadSeq++
+	seq := a.loadSeq
+	a.mu.Unlock()
+
+	opts := a.buildCurrentListOptions(pageTok)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		resp, err := a.client.ListMemos(ctx, opts)
+		a.post(func() {
+			a.mu.Lock()
+			stale := seq != a.loadSeq
+			a.mu.Unlock()
+			if stale {
+				return
+			}
+			a.memosLoading.Set(false)
+			a.loadingMore.Set(false)
+			if err != nil {
+				a.memosError.Set(err.Error())
+				return
+			}
+			a.memosError.Set("")
+			a.nextPageTok.Set(resp.NextPageToken)
+			if appendPage {
+				cur := slices.Clone(a.memosList.Peek())
+				cur = append(cur, resp.Memos...)
+				a.memosList.Set(cur)
+			} else {
+				a.memosList.Set(resp.Memos)
+			}
+		})
+	}()
+}
+
+// Navigation helpers.
+func (a *appModel) selectNav(kind navKind) {
+	a.editorOpen.Set(false)
+	a.activeNav.Set(kind)
+	if kind != navView {
+		a.activeViewName.Set("")
+	}
+	if kind != navTag {
+		a.activeTag.Set("")
+	}
+	a.loadMemos(false)
+	if kind == navCalendar && a.calExpanded.Peek() {
+		a.loadMonthMemos()
+	}
+}
+
+func (a *appModel) selectView(v memos.MemoView) {
+	a.editorOpen.Set(false)
+	a.activeNav.Set(navView)
+	a.activeViewName.Set(v.Name)
+	a.activeTag.Set("")
+	a.loadMemos(false)
+}
+
+func (a *appModel) selectTag(tag string) {
+	a.editorOpen.Set(false)
+	a.activeNav.Set(navTag)
+	a.activeTag.Set(tag)
+	a.activeViewName.Set("")
+	a.loadMemos(false)
+}
+
+func (a *appModel) toggleCalendarDay(dayKey string) {
+	if a.calDay.Peek() == dayKey {
+		a.calDay.Set("")
+	} else {
+		a.calDay.Set(dayKey)
+	}
+	if a.activeNav.Peek() != navCalendar {
+		a.activeNav.Set(navCalendar)
+	}
+	a.editorOpen.Set(false)
+	a.loadMemos(false)
+}
+
+// setCalendarExpanded toggles split vs full calendar and persists the state across launches!
+func (a *appModel) setCalendarExpanded(expanded bool) {
+	a.calExpanded.Set(expanded)
+	a.persistConfig()
+	if expanded {
+		a.loadMonthMemos()
+	} else {
+		a.loadMemos(false)
+	}
+}
+
+func (a *appModel) shiftCalendarMonth(delta int) {
+	y := a.calYear.Peek()
+	m := a.calMonth.Peek()
+	next := time.Date(y, time.Month(m+delta), 1, 0, 0, 0, 0, time.Local)
+	a.calYear.Set(next.Year())
+	a.calMonth.Set(int(next.Month()))
+	a.calDay.Set("")
+	if a.calExpanded.Peek() {
+		a.loadMonthMemos()
+	} else {
+		a.loadMemos(false)
+	}
+}
+
+func (a *appModel) jumpCalendarToday() {
+	now := time.Now()
+	a.calYear.Set(now.Year())
+	a.calMonth.Set(int(now.Month()))
+	a.calDay.Set(now.Format("2006-01-02"))
+	if a.calExpanded.Peek() {
+		a.loadMonthMemos()
+	} else {
+		a.loadMemos(false)
+	}
+}
+
+// Memo status tag helpers (mutually exclusive Todo / Done tags).
+func memoHasTag(m memos.Memo, tag string) bool {
+	if tag == "" {
+		return false
+	}
+	if slices.Contains(m.Tags, tag) {
+		return true
+	}
+	return slices.Contains(memos.ExtractTags(m.Content), tag)
+}
+
+// toggleMemoStatus toggles "todo" or "done" mutually exclusively by updating the memo's tags in Markdown content.
+func (a *appModel) toggleMemoStatus(m memos.Memo, target string) {
+	todoT, doneT := a.normalizedStatusTags()
+	isTodo := memoHasTag(m, todoT)
+	isDone := memoHasTag(m, doneT)
+
+	nextContent := m.Content
+	switch target {
+	case "todo":
+		nextContent = memos.RemoveTag(nextContent, doneT)
+		if isTodo {
+			nextContent = memos.RemoveTag(nextContent, todoT)
+		} else {
+			nextContent = memos.AppendTag(nextContent, todoT)
+		}
+	case "done":
+		nextContent = memos.RemoveTag(nextContent, todoT)
+		if isDone {
+			nextContent = memos.RemoveTag(nextContent, doneT)
+		} else {
+			nextContent = memos.AppendTag(nextContent, doneT)
+		}
+	default:
+		return
+	}
+
+	nextTags := memos.ExtractTags(nextContent)
+	// Optimistic local update for immediate highlight feedback.
+	cur := slices.Clone(a.memosList.Peek())
+	for i := range cur {
+		if cur[i].Name == m.Name {
+			cur[i].Content = nextContent
+			cur[i].Tags = nextTags
+			break
+		}
+	}
+	a.memosList.Set(cur)
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		updated, err := a.client.UpdateMemo(ctx, memos.Memo{
+			Name:    m.Name,
+			Content: nextContent,
+		}, []string{"content"})
+		a.post(func() {
+			if err != nil {
+				a.toast(err.Error())
+				a.loadMemos(false)
+				return
+			}
+			cur := slices.Clone(a.memosList.Peek())
+			for i := range cur {
+				if cur[i].Name == updated.Name {
+					cur[i] = updated
+					break
+				}
+			}
+			a.memosList.Set(cur)
+			a.loadStatsAndViews()
+		})
+	}()
+}
+
+// toggleMemoReaction adds or removes the current user's emoji reaction on a memo (matching Memos Web).
+func (a *appModel) toggleMemoReaction(m memos.Memo, emoji string) {
+	me := a.currentUser.Peek().Name
+	var existing *memos.Reaction
+	for i := range m.Reactions {
+		r := m.Reactions[i]
+		if r.ReactionType == emoji && (me == "" || r.Creator == me) {
+			existing = &r
+			break
+		}
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if existing != nil && existing.Name != "" {
+			if err := a.client.DeleteMemoReaction(ctx, existing.Name); err != nil {
+				a.post(func() { a.toast(err.Error()) })
+				return
+			}
+		} else {
+			if _, err := a.client.UpsertMemoReaction(ctx, m.Name, emoji); err != nil {
+				a.post(func() { a.toast(err.Error()) })
+				return
+			}
+		}
+		refreshed, err := a.client.GetMemo(ctx, m.Name)
+		a.post(func() {
+			if err != nil {
+				a.loadMemos(false)
+				return
+			}
+			cur := slices.Clone(a.memosList.Peek())
+			for i := range cur {
+				if cur[i].Name == refreshed.Name {
+					cur[i] = refreshed
+					break
+				}
+			}
+			a.memosList.Set(cur)
+		})
+	}()
+}
+
+// S3 Backup actions.
+func (a *appModel) testS3Backup() {
+	if a.s3Testing.Peek() || a.s3Syncing.Peek() {
+		return
+	}
+	a.persistConfig()
+	cfg := a.currentS3Config()
+	a.s3Testing.Set(true)
+	a.s3Msg.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := backup.TestConnection(ctx, cfg)
+		a.post(func() {
+			a.s3Testing.Set(false)
+			if err != nil {
+				a.s3MsgOK.Set(false)
+				a.s3Msg.Set(err.Error())
+				return
+			}
+			a.s3MsgOK.Set(true)
+			a.s3Msg.Set(a.trPeek("backup.testOK"))
+		})
+	}()
+}
+
+func (a *appModel) syncS3BackupNow() {
+	if a.s3Syncing.Peek() || a.s3Testing.Peek() {
+		return
+	}
+	a.persistConfig()
+	cfg := a.currentS3Config()
+	userName := a.currentUser.Peek().Name
+	a.s3Syncing.Set(true)
+	a.s3Msg.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		res, err := backup.SyncToS3(ctx, a.client, userName, cfg)
+		a.post(func() {
+			a.s3Syncing.Set(false)
+			if err != nil {
+				a.s3MsgOK.Set(false)
+				a.s3Msg.Set(err.Error())
+				return
+			}
+			ts := res.SyncedAt.Format("2006-01-02 15:04")
+			summary := fmt.Sprintf("%d memos · %d files · %s", res.MemoCount+res.ArchivedCount, res.AttachmentCount, formatBytesShort(res.ArchiveBytes))
+			a.s3LastSyncTime.Set(ts)
+			a.s3LastSyncSummary.Set(summary)
+			a.s3MsgOK.Set(true)
+			a.s3Msg.Set(a.trPeek("backup.synced"))
+			a.persistConfig()
+			a.toast(a.trPeek("backup.synced"))
+		})
+	}()
+}
+
+func formatBytesShort(n int) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	if n < 1024*1024 {
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	}
+	return fmt.Sprintf("%.2f MB", float64(n)/(1024*1024))
+}
+
+// Memo actions.
+func (a *appModel) toggleMemoPin(m memos.Memo) {
+	nextPinned := !m.Pinned
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := a.client.UpdateMemo(ctx, memos.Memo{
+			Name:   m.Name,
+			Pinned: nextPinned,
+		}, []string{"pinned"})
+		a.post(func() {
+			if err != nil {
+				a.toast(err.Error())
+				return
+			}
+			a.refreshAll()
+		})
+	}()
+}
+
+func (a *appModel) toggleMemoArchive(m memos.Memo) {
+	nextState := "ARCHIVED"
+	toastKey := "memo.archived"
+	if m.State == "ARCHIVED" {
+		nextState = "NORMAL"
+		toastKey = "memo.restored"
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := a.client.UpdateMemo(ctx, memos.Memo{
+			Name:  m.Name,
+			State: nextState,
+		}, []string{"state"})
+		a.post(func() {
+			if err != nil {
+				a.toast(err.Error())
+				return
+			}
+			a.toast(a.trPeek(toastKey))
+			a.refreshAll()
+		})
+	}()
+}
+
+func (a *appModel) toggleMemoTask(m memos.Memo, line int, checked bool) {
+	updatedContent := memos.ToggleTaskLine(m.Content, line, checked)
+	if updatedContent == m.Content {
+		return
+	}
+	cur := slices.Clone(a.memosList.Peek())
+	for i := range cur {
+		if cur[i].Name == m.Name {
+			cur[i].Content = updatedContent
+			break
+		}
+	}
+	a.memosList.Set(cur)
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := a.client.UpdateMemo(ctx, memos.Memo{
+			Name:    m.Name,
+			Content: updatedContent,
+		}, []string{"content"})
+		a.post(func() {
+			if err != nil {
+				a.toast(err.Error())
+				a.loadMemos(false)
+			}
+		})
+	}()
+}
+
+func (a *appModel) confirmDeleteMemo(m memos.Memo) {
+	a.openConfirm(
+		a.trPeek("memo.deleteTitle"),
+		a.trPeek("memo.deleteMsg"),
+		a.trPeek("memo.delete"),
+		true,
+		func() {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				err := a.client.DeleteMemo(ctx, m.Name)
+				a.post(func() {
+					if err != nil {
+						a.toast(err.Error())
+						return
+					}
+					a.toast(a.trPeek("memo.deleted"))
+					a.refreshAll()
+				})
+			}()
+		},
+	)
+}
+
+func (a *appModel) copyMemoMarkdown(m memos.Memo) {
+	a.mu.Lock()
+	c := a.ctx
+	a.mu.Unlock()
+	if c != nil {
+		c.Clipboard().SetText(m.Content)
+		a.toast(a.trPeek("memo.copied"))
+	}
+}
+
+func (a *appModel) openConfirm(title, message, btnLabel string, danger bool, onConfirm func()) {
+	a.confirmTitle.Set(title)
+	a.confirmMessage.Set(message)
+	a.confirmBtnLabel.Set(btnLabel)
+	a.confirmDanger.Set(danger)
+	a.confirmAction = onConfirm
+	a.confirmOpen.Set(true)
+}
+
+func (a *appModel) runConfirmAction() {
+	fn := a.confirmAction
+	a.confirmAction = nil
+	a.confirmOpen.Set(false)
+	if fn != nil {
+		fn()
+	}
+}
+
+func (a *appModel) loadImageBitmap(rawURL string) (*ui.Bitmap, error) {
+	resolved := a.client.ResolveURL(rawURL)
+	if resolved == "" {
+		return nil, fmt.Errorf("empty image url")
+	}
+	a.imgMu.Lock()
+	if bmp, ok := a.imgCache[resolved]; ok {
+		a.imgMu.Unlock()
+		return bmp, nil
+	}
+	a.imgMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	data, _, err := a.client.FetchBinary(ctx, resolved)
+	if err != nil {
+		return nil, err
+	}
+	bmp, err := ui.DecodeBitmapScaled(data, 1600)
+	if err != nil {
+		return nil, err
+	}
+
+	a.imgMu.Lock()
+	if len(a.imgCache) > 120 {
+		clear(a.imgCache)
+	}
+	a.imgCache[resolved] = bmp
+	a.imgMu.Unlock()
+	return bmp, nil
+}
+
+func (a *appModel) openLightbox(urlStr, filename string) {
+	a.lightboxURL.Set(urlStr)
+	a.lightboxName.Set(filename)
+	a.lightboxOpen.Set(true)
+}
+
+// applyGlobalShortcut registers or unregisters the global Quick Capture hotkey.
+// Disabled by default (empty acc); only registers when the user configures a shortcut.
+func (a *appModel) applyGlobalShortcut(acc string) error {
+	acc = strings.TrimSpace(acc)
+
+	a.mu.Lock()
+	prev := a.registeredShortcut
+	hasWin := a.win != nil
+	a.mu.Unlock()
+
+	if hasWin && prev != "" {
+		mygo.GlobalShortcut.Unregister(prev)
+		a.mu.Lock()
+		a.registeredShortcut = ""
+		a.mu.Unlock()
+	}
+
+	if acc == "" {
+		a.quickShortcut.Set("")
+		a.quickShortcutErr.Set("")
+		a.persistConfig()
+		return nil
+	}
+
+	if hasWin {
+		if err := mygo.GlobalShortcut.Register(acc, func() {
+			a.openQuickCaptureWindow()
+		}); err != nil {
+			a.quickShortcutErr.Set(err.Error())
+			return err
+		}
+		a.mu.Lock()
+		a.registeredShortcut = acc
+		a.mu.Unlock()
+	}
+
+	a.quickShortcut.Set(acc)
+	a.quickShortcutErr.Set("")
+	a.persistConfig()
+	return nil
+}
+
+// checkUpdates queries GitHub Releases for the latest version of hagemon/caca.
+func (a *appModel) checkUpdates() {
+	if a.updateChecking.Peek() || a.updateInstalling.Peek() {
+		return
+	}
+	a.updateChecking.Set(true)
+	go func() {
+		res := updater.Check(context.Background(), appVersion, updater.DefaultRepo)
+		a.post(func() {
+			a.updateChecking.Set(false)
+			a.updateResult.Set(res)
+		})
+	}()
+}
+
+// installUpdateAndRestart downloads and stages the update, then quits so the helper swaps & relaunches.
+func (a *appModel) installUpdateAndRestart() {
+	if a.updateInstalling.Peek() {
+		return
+	}
+	res := a.updateResult.Peek()
+	if !res.HasUpdate {
+		return
+	}
+	if strings.TrimSpace(res.DownloadURL) == "" {
+		if res.ReleaseURL != "" {
+			a.openURL(res.ReleaseURL)
+		}
+		return
+	}
+
+	a.updateInstalling.Set(true)
+	a.updateProgress.Set("")
+	go func() {
+		err := updater.ApplyAndRelaunch(context.Background(), res.DownloadURL, res.AssetName, func(downloaded, total int64) {
+			if total > 0 {
+				pct := fmt.Sprintf("%d%%", downloaded*100/total)
+				a.post(func() { a.updateProgress.Set(pct) })
+			}
+		})
+		a.post(func() {
+			if err != nil {
+				a.updateInstalling.Set(false)
+				a.updateProgress.Set("")
+				cur := a.updateResult.Peek()
+				cur.Error = err.Error()
+				a.updateResult.Set(cur)
+				return
+			}
+			a.mu.Lock()
+			hasWin := a.win != nil
+			a.mu.Unlock()
+			if hasWin {
+				mygo.App.Quit()
+			}
+		})
+	}()
+}

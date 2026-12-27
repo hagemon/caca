@@ -1,0 +1,1679 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Caca — Sunbeam 设计稿 v2</title>
+<style>
+  /* ===== Sunbeam Warm-Ink Base + Configurable Single Accent ===== */
+  :root {
+    --ink-50:  hsl(40 30% 97%);
+    --ink-100: hsl(38 22% 92%);
+    --ink-200: hsl(36 16% 85%);
+    --ink-300: hsl(34 12% 72%);
+    --ink-400: hsl(32 8% 56%);
+    --ink-500: hsl(30 6% 40%);
+    --ink-600: hsl(28 8% 30%);
+    --ink-700: hsl(26 10% 20%);
+    --ink-800: hsl(24 12% 12%);
+    --ink-900: hsl(22 14% 7%);
+
+    /* Default Accent: 柔和墨绿色 (Ink Pine) */
+    --primary: hsl(158 35% 27%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(158 30% 27% / 0.10);
+
+    /* Light Semantic */
+    --background: var(--ink-50);
+    --canvas: hsl(40 24% 94.5%);
+    --foreground: var(--ink-900);
+    --card: hsl(0 0% 100%);
+    --muted: var(--ink-100);
+    --muted-foreground: var(--ink-500);
+    --faint: var(--ink-400);
+    --border: var(--ink-200);
+    --danger: hsl(10 72% 48%);
+
+    --flat-face: rgb(20 18 14 / 0.05);
+    --flat-face-hover: rgb(20 18 14 / 0.08);
+    --flat-face-pressed: rgb(20 18 14 / 0.11);
+    --flat-thumb: hsl(0 0% 100%);
+    --ink-selected-bg: var(--ink-900);
+    --ink-selected-fg: var(--ink-50);
+    --dot-active: var(--primary);
+    --scrim: rgb(22 20 18 / 0.26);
+
+    /* Raised layer (Sunbeam modal/popover) */
+    --panel-bg: hsl(40 24% 98%);
+    --panel-shadow: 0 1px 2px rgb(20 18 14 / 0.06), 0 14px 36px -8px rgb(20 18 14 / 0.18), 0 32px 64px -16px rgb(20 18 14 / 0.14);
+
+    --shadow-1: 0 1px 0 rgb(20 18 14 / 0.04), 0 1px 2px rgb(20 18 14 / 0.06);
+    --shadow-3: 0 2px 0 rgb(20 18 14 / 0.04), 0 10px 24px -4px rgb(20 18 14 / 0.10);
+    --shadow-5: 0 8px 0 rgb(20 18 14 / 0.04), 0 32px 64px -12px rgb(20 18 14 / 0.18);
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: "SF Mono", "JetBrains Mono", Consolas, monospace;
+    --font-math: "STIX Two Math", "Cambria Math", "Times New Roman", Georgia, serif;
+  }
+
+  .dark {
+    --background: hsl(22 18% 3%);
+    --canvas: hsl(24 14% 7%);
+    --foreground: var(--ink-50);
+    --card: var(--ink-800);
+    --muted: var(--ink-700);
+    --muted-foreground: var(--ink-300);
+    --faint: var(--ink-400);
+    --border: hsl(26 10% 18%);
+    --danger: hsl(10 78% 62%);
+
+    --flat-face: rgb(255 255 255 / 0.07);
+    --flat-face-hover: rgb(255 255 255 / 0.10);
+    --flat-face-pressed: rgb(255 255 255 / 0.13);
+    --flat-thumb: hsl(26 6% 24%);
+    --ink-selected-bg: var(--ink-50);
+    --ink-selected-fg: var(--ink-900);
+    --scrim: rgb(0 0 0 / 0.56);
+
+    --panel-bg: hsl(24 12% 13%);
+    --panel-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 14px 36px -8px rgb(0 0 0 / 0.55), 0 32px 64px -16px rgb(0 0 0 / 0.5);
+
+    --shadow-1: 0 1px 0 rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-3: 0 2px 0 rgb(0 0 0 / 0.3), 0 10px 24px -4px rgb(0 0 0 / 0.55);
+    --shadow-5: 0 8px 0 rgb(0 0 0 / 0.35), 0 32px 64px -12px rgb(0 0 0 / 0.72);
+  }
+
+  /* ===== 5 Curated Theme Accent Tokens ===== */
+  [data-accent="pine"] {
+    --primary: hsl(158 35% 27%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(158 35% 27% / 0.11);
+  }
+  .dark[data-accent="pine"] {
+    --primary: hsl(157 32% 44%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(157 32% 44% / 0.18);
+  }
+
+  [data-accent="sunbeam"] {
+    --primary: hsl(48 100% 50%);
+    --primary-foreground: hsl(22 14% 7%);
+    --accent-soft: hsl(48 100% 50% / 0.18);
+  }
+  .dark[data-accent="sunbeam"] {
+    --primary: hsl(48 100% 50%);
+    --primary-foreground: hsl(22 14% 7%);
+    --accent-soft: hsl(48 100% 50% / 0.18);
+  }
+
+  [data-accent="cobalt"] {
+    --primary: hsl(218 50% 45%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(218 50% 45% / 0.12);
+  }
+  .dark[data-accent="cobalt"] {
+    --primary: hsl(217 62% 58%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(217 62% 58% / 0.18);
+  }
+
+  [data-accent="iris"] {
+    --primary: hsl(262 34% 48%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(262 34% 48% / 0.12);
+  }
+  .dark[data-accent="iris"] {
+    --primary: hsl(262 46% 64%);
+    --primary-foreground: hsl(22 14% 7%);
+    --accent-soft: hsl(262 46% 64% / 0.18);
+  }
+
+  [data-accent="vermilion"] {
+    --primary: hsl(6 54% 49%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(6 54% 49% / 0.12);
+  }
+  .dark[data-accent="vermilion"] {
+    --primary: hsl(6 66% 62%);
+    --primary-foreground: hsl(40 30% 97%);
+    --accent-soft: hsl(6 66% 62% / 0.18);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: var(--font-sans);
+    background: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    text-autospace: normal;
+  }
+
+  .review-page {
+    min-height: 100vh;
+    padding: 22px 26px 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+
+  .review-bar {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .review-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .review-title img { width: 28px; height: 28px; border-radius: 7px; }
+  .review-title h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  .review-title span { font-size: 12px; color: var(--faint); }
+
+  .review-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .seg {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--flat-face);
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 150ms cubic-bezier(.22,1,.36,1), color 150ms;
+  }
+  .seg button:hover { color: var(--foreground); }
+  .seg button.active {
+    background: var(--flat-thumb);
+    color: var(--foreground);
+    box-shadow: var(--shadow-1);
+  }
+
+  /* ===== Desktop App Window ===== */
+  .app-window {
+    width: 100%;
+    max-width: 1120px;
+    height: 700px;
+    border-radius: 18px;
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-5);
+    display: flex;
+    overflow: hidden;
+    position: relative;
+    transition: max-width 220ms cubic-bezier(.22,1,.36,1);
+  }
+  .app-window.narrow {
+    max-width: 740px;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 212px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 10px 12px;
+    user-select: none;
+  }
+  .sidebar-top {
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 0 8px;
+    flex-shrink: 0;
+  }
+  .traffic-lights { display: flex; align-items: center; gap: 7px; }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl.red { background: #ff5f57; }
+  .tl.yel { background: #febc2e; }
+  .tl.grn { background: #28c840; }
+
+  .win-brand-left { display: none; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+  .win-brand-left img { width: 18px; height: 18px; border-radius: 4px; }
+  .is-windows .traffic-lights { display: none; }
+  .is-windows .win-brand-left { display: flex; }
+
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 120ms, color 120ms, transform 120ms;
+  }
+  .icon-btn:hover { background: var(--flat-face-hover); color: var(--foreground); }
+  .icon-btn:active { transform: scale(0.96); }
+  .icon-btn svg { width: 15px; height: 15px; }
+
+  .sidebar-body {
+    flex: 1;
+    overflow-y: auto;
+    padding-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .nav-group { display: flex; flex-direction: column; gap: 3px; }
+  .nav-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 6px 2px 10px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--faint);
+  }
+  .nav-section-head .icon-btn { width: 22px; height: 22px; }
+  .nav-section-head .icon-btn svg { width: 13px; height: 13px; }
+
+  .nav-item {
+    height: 32px;
+    padding: 0 10px 0 8px;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 120ms, color 120ms;
+  }
+  .nav-item svg { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.78; }
+  .nav-item:hover { background: var(--flat-face); color: var(--foreground); }
+  .nav-item.active {
+    background: var(--flat-thumb);
+    color: var(--foreground);
+    box-shadow: var(--shadow-1);
+  }
+  .nav-item.active svg { opacity: 1; }
+  .nav-item .count {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sidebar-footer {
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 0 8px;
+    margin-top: 8px;
+    flex-shrink: 0;
+  }
+  .user-pill { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted-foreground); }
+  .user-pill img { width: 20px; height: 20px; border-radius: 5px; }
+
+  /* Floating Card Stage */
+  .stage-wrap {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 6px 6px 0;
+    display: flex;
+  }
+  .stage-card {
+    flex: 1;
+    min-width: 0;
+    border-radius: 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-1);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    container-type: inline-size;
+  }
+
+  .stage-header {
+    height: 46px;
+    padding: 0 14px 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .stage-header-title {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+  .stage-header-sub {
+    font-size: 12px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .spacer { flex: 1; }
+
+  .search-inline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    width: 170px;
+    padding: 0 9px;
+    border-radius: 7px;
+    background: var(--flat-face);
+    color: var(--muted-foreground);
+  }
+  .search-inline:focus-within { background: var(--card); box-shadow: 0 0 0 1px var(--border); }
+  .search-inline svg { width: 13px; height: 13px; flex-shrink: 0; }
+  .search-inline input {
+    width: 100%; border: 0; outline: 0; background: transparent;
+    color: var(--foreground); font: inherit; font-size: 12.5px;
+  }
+  .search-inline input::placeholder { color: var(--faint); }
+
+  /* Single Primary Action Button (Theme Accent) */
+  .btn-primary {
+    height: 30px;
+    padding: 0 12px 0 8px;
+    border-radius: 7px;
+    border: 0;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    box-shadow: var(--shadow-1);
+    transition: filter 120ms, transform 120ms, background 180ms;
+  }
+  .btn-primary.text-only { padding: 0 14px; }
+  .btn-primary:hover { filter: brightness(1.06); }
+  .btn-primary:active { transform: scale(0.97); }
+  .btn-primary svg { width: 14px; height: 14px; }
+
+  .btn-flat {
+    height: 30px;
+    padding: 0 10px 0 7px;
+    border-radius: 7px;
+    border: 0;
+    background: var(--flat-face);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: background 120ms, transform 120ms;
+  }
+  .btn-flat.text-only { padding: 0 12px; }
+  .btn-flat:hover { background: var(--flat-face-hover); }
+  .btn-flat:active { transform: scale(0.97); }
+  .btn-flat svg { width: 14px; height: 14px; color: var(--muted-foreground); }
+
+  .win-ctrls { display: none; align-items: center; gap: 2px; margin-left: 6px; }
+  .is-windows .win-ctrls { display: flex; }
+  .win-ctrls .icon-btn { width: 26px; height: 24px; }
+  .win-ctrls .icon-btn.close:hover { background: var(--danger); color: #fff; }
+
+  /* ===== Calendar Split View ===== */
+  .cal-layout {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .cal-pane {
+    width: 268px;
+    flex-shrink: 0;
+    padding: 10px 18px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    border-right: 1px solid var(--border);
+  }
+  .cal-month-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .cal-month-label {
+    font-size: 13.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .cal-month-nav { display: flex; align-items: center; gap: 2px; }
+  .cal-today-btn {
+    height: 24px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .cal-today-btn:hover { background: var(--flat-face); color: var(--foreground); }
+
+  .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 3px;
+    text-align: center;
+  }
+  .cal-wd {
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    color: var(--faint);
+  }
+  .cal-day {
+    height: 33px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    cursor: pointer;
+    transition: background 120ms;
+  }
+  .cal-day:hover { background: var(--flat-face); }
+  .cal-day.muted { color: var(--faint); opacity: 0.5; }
+  .cal-day.today { box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
+  .cal-day.selected {
+    background: var(--ink-selected-bg);
+    color: var(--ink-selected-fg);
+    font-weight: 600;
+    box-shadow: none;
+  }
+  .cal-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--primary);
+  }
+  .cal-day.selected .cal-dot { background: var(--ink-selected-fg); opacity: 0.85; }
+
+  /* ===== Expanded Full-Page Calendar View ===== */
+  .full-cal-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 16px 14px;
+  }
+  .full-cal-wds {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    padding-bottom: 6px;
+  }
+  .full-cal-wds div {
+    font-size: 11.5px;
+    color: var(--faint);
+    padding-left: 8px;
+  }
+  /* Sunbeam Line Rule: 1px gap over --border, never doubled per-cell borders! */
+  .full-cal-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    grid-template-rows: repeat(5, 1fr);
+    gap: 1px;
+    background: var(--border);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .full-cell {
+    background: var(--card);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    transition: background 120ms;
+  }
+  .full-cell:hover { background: var(--background); }
+  .full-cell.muted { opacity: 0.45; }
+  .full-cell-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .full-cell-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .full-cell-num:hover { background: var(--flat-face); }
+  .full-cell-num.today {
+    background: var(--ink-selected-bg);
+    color: var(--ink-selected-fg);
+    font-weight: 600;
+  }
+  .full-cell-more {
+    font-size: 10.5px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .full-memo-pill {
+    font-size: 11.5px;
+    line-height: 1.3;
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: var(--flat-face);
+    color: var(--foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    user-select: none;
+    transition: background 120ms;
+  }
+  .full-memo-pill:hover { background: var(--flat-face-hover); }
+  .full-memo-pill.pinned {
+    background: var(--accent-soft);
+    color: var(--foreground);
+    font-weight: 500;
+  }
+
+  /* ===== Memo Feed ===== */
+  .feed-scroll {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 6px 26px 36px;
+  }
+  .feed-inner {
+    max-width: 620px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .empty-state {
+    padding: 130px 16px;
+    text-align: center;
+    color: var(--faint);
+    font-size: 13.5px;
+  }
+
+  .memo-item {
+    padding: 13px 16px;
+    border-radius: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    cursor: default;
+    transition: border-color 140ms;
+  }
+  .memo-item:hover { border-color: var(--ink-300); }
+  .dark .memo-item:hover { border-color: var(--ink-600); }
+
+  .memo-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 5px;
+    font-size: 12px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .memo-actions {
+    margin-left: auto;
+    display: flex;
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+  .memo-item:hover .memo-actions { opacity: 1; }
+  .memo-actions .icon-btn { width: 24px; height: 24px; }
+  .memo-actions .icon-btn svg { width: 13px; height: 13px; }
+
+  /* Compact Markdown + Math */
+  .md { font-size: 14px; line-height: 1.54; color: var(--foreground); text-wrap: pretty; }
+  .md > * + * { margin-top: 6px; }
+  .md h1 { font-size: 16.5px; font-weight: 600; line-height: 1.35; }
+  .md h2 { font-size: 15px; font-weight: 600; line-height: 1.38; }
+  .md ul, .md ol { padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+  .md .task-list { list-style: none; padding-left: 0; gap: 3px; }
+  .md .task-item { display: flex; align-items: baseline; gap: 7px; }
+  .md .task-box {
+    width: 13px; height: 13px; border-radius: 3.5px;
+    border: 1.3px solid var(--ink-400);
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0; transform: translateY(1.5px);
+  }
+  .md .task-box.done {
+    background: var(--ink-selected-bg); border-color: var(--ink-selected-bg);
+    color: var(--ink-selected-fg); font-size: 9px;
+  }
+  .md .task-item.done span { color: var(--faint); text-decoration: line-through; }
+  .md code {
+    font-family: var(--font-mono); font-size: 0.85em;
+    padding: 1px 5px; border-radius: 4px; background: var(--flat-face);
+    text-autospace: no-autospace;
+  }
+  .md math { font-family: var(--font-math); font-size: 1.03em; }
+  .md .math-block {
+    padding: 8px 12px; border-radius: 7px; background: var(--flat-face);
+    text-align: center; overflow-x: auto;
+  }
+  .md .math-block math { font-size: 1.12em; }
+
+  .memo-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tag-chip {
+    font-size: 12px; color: var(--muted-foreground); background: var(--flat-face);
+    padding: 2px 8px; border-radius: 99px; cursor: pointer; border: 0; font-family: inherit;
+  }
+  .tag-chip:hover { background: var(--flat-face-hover); color: var(--foreground); }
+
+  /* ===== Dedicated Split-Only Markdown Editor (Responsive Auto-Hide Preview!) ===== */
+  .editor-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .editor-bar {
+    padding: 4px 20px 9px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .tool-btn {
+    height: 26px; min-width: 26px; padding: 0 7px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--muted-foreground);
+    font: inherit; font-size: 12px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer;
+  }
+  .tool-btn:hover { background: var(--flat-face); color: var(--foreground); }
+  .tool-btn svg { width: 14px; height: 14px; }
+
+  .tag-inline-wrap { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .tag-add-input {
+    height: 24px; width: 92px; padding: 0 8px; border-radius: 99px;
+    border: 1px dashed var(--border); background: transparent;
+    color: var(--foreground); font: inherit; font-size: 12px; outline: 0;
+  }
+  .tag-add-input:focus { border-style: solid; border-color: var(--ink-400); }
+  .tag-add-input::placeholder { color: var(--faint); }
+
+  .editor-panes {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    border-top: 1px solid var(--border);
+  }
+  .editor-write { flex: 1; min-width: 0; padding: 18px 24px; display: flex; }
+  .editor-write textarea {
+    width: 100%; height: 100%; border: 0; outline: 0; resize: none;
+    background: transparent; color: var(--foreground);
+    font-family: var(--font-sans); font-size: 14px; line-height: 1.6;
+  }
+  .editor-preview {
+    flex: 1; min-width: 0; padding: 18px 26px; overflow-y: auto;
+    border-left: 1px solid var(--border); background: var(--background);
+  }
+  /* Auto-hide right preview only when card gets narrow (< 600px) */
+  @container (max-width: 600px) {
+    .editor-preview { display: none; }
+  }
+
+  /* ===== Settings Modal (Sidebar: 通用 / 语言 / 外观 / 关于) ===== */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: var(--scrim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 20;
+  }
+  .settings-dialog {
+    width: 560px;
+    height: 380px;
+    max-width: 94%;
+    border-radius: 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--panel-shadow);
+    display: flex;
+    overflow: hidden;
+  }
+  .settings-nav {
+    width: 152px;
+    flex-shrink: 0;
+    background: var(--canvas);
+    border-right: 1px solid var(--border);
+    padding: 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .settings-nav-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--faint);
+    padding: 2px 10px 8px;
+  }
+  .settings-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .settings-head {
+    height: 46px;
+    padding: 0 14px 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .settings-head h3 { font-size: 14px; font-weight: 600; }
+  .settings-body {
+    flex: 1;
+    padding: 6px 20px 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .form-group {
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    overflow: hidden;
+  }
+  .form-row {
+    height: 40px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .form-row + .form-row { border-top: 1px solid var(--border); }
+  .form-row label { width: 64px; flex-shrink: 0; font-size: 12.5px; color: var(--muted-foreground); }
+  .form-row input, .form-row .val {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    color: var(--foreground); font: inherit; font-size: 13px;
+  }
+  .form-row .mono { font-family: var(--font-mono); font-size: 12px; }
+
+  .choice-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .choice-row {
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .choice-row:hover { background: var(--flat-face); }
+  .choice-row.active { background: var(--flat-face); font-weight: 600; }
+  .choice-row svg { width: 15px; height: 15px; opacity: 0; }
+  .choice-row.active svg { opacity: 1; }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+  }
+  .setting-row span { font-size: 13px; color: var(--foreground); }
+
+  .accent-dots {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .accent-dot {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    position: relative;
+    transition: transform 120ms;
+  }
+  .accent-dot:hover { transform: scale(1.08); }
+  .accent-dot.active {
+    box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--foreground);
+  }
+
+  .about-box {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding-bottom: 16px;
+  }
+  .about-box img { width: 72px; height: 72px; border-radius: 18px; }
+  .about-box h4 { font-size: 17px; font-weight: 600; }
+  .about-box span { font-size: 12.5px; color: var(--faint); font-family: var(--font-mono); }
+
+  /* Login Stage */
+  .login-stage { flex: 1; display: flex; flex-direction: column; background: var(--canvas); }
+  .login-topbar { height: 46px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; }
+  .login-center { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 20px 36px; }
+  .login-card {
+    width: 396px; border-radius: 16px; background: var(--card); border: 1px solid var(--border);
+    box-shadow: var(--shadow-3); padding: 28px 26px 24px; display: flex; flex-direction: column; gap: 18px;
+  }
+  .login-head { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .login-head img { width: 56px; height: 56px; border-radius: 14px; }
+  .login-head h2 { font-size: 18px; font-weight: 600; }
+
+  /* Bottom Icon Preview Strip */
+  .spec-strip {
+    width: 100%;
+    max-width: 1120px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .icon-sizes { display: flex; align-items: flex-end; gap: 16px; }
+  .icon-sample { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 11px; color: var(--faint); }
+  .hints { font-size: 12.5px; color: var(--muted-foreground); line-height: 1.65; }
+  .hints b { color: var(--foreground); font-weight: 500; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body data-accent="pine">
+<div class="review-page">
+
+  <!-- Review Switcher Bar -->
+  <div class="review-bar">
+    <div class="review-title">
+      <img src="./icon-dotmatrix-preview.png" alt="Caca" />
+      <h1>Caca · 设计稿 v2</h1>
+      <span>墨绿主题 · 可展开全日历 · 双击编辑 · 坐姿点阵图标</span>
+    </div>
+    <div class="review-controls">
+      <div class="seg" id="screenSeg">
+        <button class="active" data-screen="calendar">日历</button>
+        <button data-screen="calendar-full">全日历</button>
+        <button data-screen="timeline">时间线</button>
+        <button data-screen="editor">写作页</button>
+        <button data-screen="settings">设置</button>
+        <button data-screen="login">登录</button>
+      </div>
+      <div class="seg" id="widthSeg">
+        <button class="active" data-w="wide">宽屏</button>
+        <button data-w="narrow">窄窗</button>
+      </div>
+      <div class="seg" id="themeSeg">
+        <button class="active" data-theme="light">浅色</button>
+        <button data-theme="dark">深色</button>
+      </div>
+      <div class="seg" id="osSeg">
+        <button class="active" data-os="mac">macOS</button>
+        <button data-os="win">Win</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Desktop Application Window -->
+  <div class="app-window" id="appWin">
+
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="traffic-lights">
+          <span class="tl red"></span><span class="tl yel"></span><span class="tl grn"></span>
+        </div>
+        <div class="win-brand-left">
+          <img src="./icon-dotmatrix-preview.png" alt="" />
+          <span>Caca</span>
+        </div>
+        <button class="icon-btn" title="收起侧边栏">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-body">
+        <div class="nav-group">
+          <button class="nav-item active" data-nav="calendar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
+            日历
+          </button>
+          <button class="nav-item" data-nav="timeline">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+            时间线
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-section-head">
+            <span>视图</span>
+            <button class="icon-btn" title="新建视图">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+          <button class="nav-item" data-nav="view-life">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            生活
+          </button>
+          <button class="nav-item" data-nav="view-todo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="6" height="6" rx="1"/><path d="m3 17 2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>
+            待办
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-section-head"><span>标签</span></div>
+          <button class="nav-item" data-nav="tag-note">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></svg>
+            笔记
+            <span class="count">8</span>
+          </button>
+          <button class="nav-item" data-nav="tag-caca">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></svg>
+            鹦鹉
+            <span class="count">3</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="user-pill">
+          <img src="./icon-dotmatrix-preview.png" alt="Caca" />
+          <span>hagemon</span>
+        </div>
+        <button class="icon-btn" id="openSettingsBtn" title="设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Right Floating Card -->
+    <div class="stage-wrap" id="stageWrap">
+      <div class="stage-card">
+
+        <!-- Browse Header -->
+        <div class="stage-header" id="browseHeader">
+          <span class="stage-header-title" id="stageTitle">12 月 27 日</span>
+          <span class="stage-header-sub" id="stageSub">2 条</span>
+
+          <!-- Full-calendar month arrows (shown only in expanded full-calendar mode) -->
+          <div class="cal-month-nav hidden" id="fullCalControls">
+            <button class="cal-today-btn" id="fullTodayBtn">今天</button>
+            <button class="icon-btn" style="width:24px;height:24px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></button>
+            <button class="icon-btn" style="width:24px;height:24px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></button>
+          </div>
+
+          <div class="spacer"></div>
+
+          <!-- Collapse Full Calendar icon (shown when expanded) -->
+          <button class="icon-btn hidden" id="collapseCalBtn" title="收起为分栏日历">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+          </button>
+
+          <div class="search-inline">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" placeholder="搜索" />
+          </div>
+
+          <!-- THE ONE PRIMARY BUTTON -->
+          <button class="btn-primary" id="newMemoBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            新建
+          </button>
+
+          <div class="win-ctrls">
+            <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+            <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect width="13" height="13" x="5.5" y="5.5" rx="2"/></svg></button>
+            <button class="icon-btn close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </div>
+        </div>
+
+        <!-- Editor Header (NO Write/Split/Preview switcher! Always split, auto-hides preview on narrow window) -->
+        <div class="stage-header hidden" id="editorHeader">
+          <button class="btn-flat" id="editorBackBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            返回
+          </button>
+          <div class="spacer"></div>
+          <button class="icon-btn" title="私密可见">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </button>
+          <button class="btn-primary text-only" id="editorSaveBtn">发布</button>
+          <div class="win-ctrls">
+            <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+            <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect width="13" height="13" x="5.5" y="5.5" rx="2"/></svg></button>
+            <button class="icon-btn close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </div>
+        </div>
+
+        <!-- VIEW A1: Split Calendar (Default — click selected day again = whole month!) -->
+        <div class="cal-layout" id="calendarView">
+          <div class="cal-pane">
+            <div class="cal-month-row">
+              <span class="cal-month-label">2026 年 12 月</span>
+              <div class="cal-month-nav">
+                <button class="cal-today-btn" id="calTodayBtn">今天</button>
+                <button class="icon-btn" style="width:24px;height:24px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></button>
+                <button class="icon-btn" style="width:24px;height:24px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></button>
+                <!-- Expand into full-page calendar -->
+                <button class="icon-btn" id="expandCalBtn" style="width:24px;height:24px" title="展开完全日历">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="cal-grid" id="calGrid"></div>
+          </div>
+
+          <div class="feed-scroll">
+            <div class="feed-inner" id="calFeed"></div>
+          </div>
+        </div>
+
+        <!-- VIEW A2: Expanded Full Month Calendar (shows each day's key memos inline!) -->
+        <div class="full-cal-wrap hidden" id="fullCalendarView">
+          <div class="full-cal-wds">
+            <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+          </div>
+          <div class="full-cal-grid" id="fullCalGrid"></div>
+        </div>
+
+        <!-- VIEW B: Timeline / View / Tag -->
+        <div class="feed-scroll hidden" id="timelineView">
+          <div class="feed-inner" id="timelineFeed"></div>
+        </div>
+
+        <!-- VIEW C: Dedicated Split-Only Markdown Editor -->
+        <div class="editor-wrap hidden" id="editorView">
+          <div class="editor-bar">
+            <button class="tool-btn" title="标题">H</button>
+            <button class="tool-btn" title="粗体">B</button>
+            <button class="tool-btn" title="代码">&lt;/&gt;</button>
+            <button class="tool-btn" title="待办">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="5" width="6" height="6" rx="1"/><path d="m3 17 2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>
+            </button>
+            <button class="tool-btn" title="数学公式">∑</button>
+            <button class="tool-btn" title="插入图片">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>
+              图片
+            </button>
+
+            <div class="tag-inline-wrap">
+              <span class="tag-chip">#笔记 ×</span>
+              <span class="tag-chip">#鹦鹉 ×</span>
+              <input class="tag-add-input" id="tagInput" placeholder="+ 标签" />
+            </div>
+          </div>
+
+          <div class="editor-panes">
+            <div class="editor-write">
+<textarea># 高斯积分与笔记排版
+
+行内公式 $E = mc^2$ 与中文混排保持紧凑自然。
+
+$$
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
+
+- [x] 默认墨绿色主题 + 5 种可选主题色
+- [x] 双击任意笔记直接进入编辑
+- [ ] 确认设计稿后开始落地实现
+
+#笔记 #鹦鹉</textarea>
+            </div>
+            <div class="editor-preview">
+              <div class="md">
+                <h1>高斯积分与笔记排版</h1>
+                <p>行内公式
+                  <math display="inline"><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></math>
+                  与中文混排保持紧凑自然。
+                </p>
+                <div class="math-block">
+                  <math display="block">
+                    <msubsup><mo>∫</mo><mrow><mo>−</mo><mo>∞</mo></mrow><mo>∞</mo></msubsup>
+                    <msup><mi>e</mi><mrow><mo>−</mo><msup><mi>x</mi><mn>2</mn></msup></mrow></msup>
+                    <mspace width="0.16em"></mspace><mi>d</mi><mi>x</mi>
+                    <mo>=</mo>
+                    <msqrt><mi>π</mi></msqrt>
+                  </math>
+                </div>
+                <ul class="task-list">
+                  <li class="task-item done"><span class="task-box done">✓</span><span>默认墨绿色主题 + 5 种可选主题色</span></li>
+                  <li class="task-item done"><span class="task-box done">✓</span><span>双击任意笔记直接进入编辑</span></li>
+                  <li class="task-item"><span class="task-box"></span><span>确认设计稿后开始落地实现</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- VIEW D: Login -->
+    <div class="login-stage hidden" id="loginView">
+      <div class="login-topbar">
+        <div class="traffic-lights"><span class="tl red"></span><span class="tl yel"></span><span class="tl grn"></span></div>
+        <div class="spacer"></div>
+        <div class="win-ctrls">
+          <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+          <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect width="13" height="13" x="5.5" y="5.5" rx="2"/></svg></button>
+          <button class="icon-btn close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        </div>
+      </div>
+      <div class="login-center">
+        <div class="login-card">
+          <div class="login-head">
+            <img src="./icon-dotmatrix-preview.png" alt="Caca" />
+            <h2>Caca</h2>
+          </div>
+          <div class="form-group">
+            <div class="form-row"><label>URL</label><input class="mono" value="https://memos.hagemon.org" /></div>
+            <div class="form-row"><label>密钥</label><input class="mono" type="password" value="memos_pat_xxxxxxxxxxxx" /></div>
+            <div class="form-row"><label>用户</label><input placeholder="username" /></div>
+            <div class="form-row"><label>密码</label><input type="password" placeholder="••••••••" /></div>
+          </div>
+          <button class="btn-primary text-only" style="width:100%;height:36px;border-radius:9px" id="loginGoBtn">登录</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SETTINGS MODAL (Sidebar: 通用 / 语言 / 外观 / 关于) -->
+    <div class="modal-backdrop hidden" id="settingsBackdrop">
+      <div class="settings-dialog">
+        <div class="settings-nav">
+          <div class="settings-nav-title">设置</div>
+          <button class="nav-item active" data-stab="general">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/></svg>
+            通用
+          </button>
+          <button class="nav-item" data-stab="language">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            语言
+          </button>
+          <button class="nav-item" data-stab="appearance">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/></svg>
+            外观
+          </button>
+          <button class="nav-item" data-stab="about">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            关于
+          </button>
+        </div>
+
+        <div class="settings-main">
+          <div class="settings-head">
+            <h3 id="settingsTabTitle">通用</h3>
+            <button class="icon-btn" id="closeSettingsBtn" title="关闭">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+
+          <!-- Tab 1: 通用 -->
+          <div class="settings-body" data-spage="general">
+            <div class="form-group">
+              <div class="form-row"><label>URL</label><span class="val mono">https://memos.hagemon.org</span></div>
+              <div class="form-row"><label>密钥</label><span class="val mono">memos_pat_••••••XXXX</span></div>
+              <div class="form-row"><label>用户</label><span class="val">hagemon</span></div>
+            </div>
+            <div style="display:flex;justify-content:flex-start;margin-top:4px">
+              <!-- Sunbeam rule: destructive is flat secondary button with danger icon, NO red button -->
+              <button class="btn-flat" id="logoutBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="1.8" stroke-linecap="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+                退出登录
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab 2: 语言 -->
+          <div class="settings-body hidden" data-spage="language">
+            <div class="choice-list" id="langChoices">
+              <button class="choice-row active" data-lang="zh-CN"><span>简体中文</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg></button>
+              <button class="choice-row" data-lang="zh-TW"><span>繁體中文</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg></button>
+              <button class="choice-row" data-lang="en"><span>English</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg></button>
+            </div>
+          </div>
+
+          <!-- Tab 3: 外观 -->
+          <div class="settings-body hidden" data-spage="appearance">
+            <div class="setting-row">
+              <span>外观</span>
+              <div class="seg" id="settingsThemeSeg">
+                <button data-stheme="system">跟随系统</button>
+                <button data-stheme="dark">深色</button>
+                <button class="active" data-stheme="light">浅色</button>
+              </div>
+            </div>
+            <div class="setting-row" style="margin-top:6px">
+              <span>主题色</span>
+              <div class="accent-dots" id="accentDots">
+                <button class="accent-dot active" data-acc="pine" title="墨绿" style="background:hsl(158 35% 27%)"></button>
+                <button class="accent-dot" data-acc="sunbeam" title="日光黄" style="background:hsl(48 100% 50%)"></button>
+                <button class="accent-dot" data-acc="cobalt" title="群青蓝" style="background:hsl(218 50% 45%)"></button>
+                <button class="accent-dot" data-acc="iris" title="鸢尾紫" style="background:hsl(262 34% 48%)"></button>
+                <button class="accent-dot" data-acc="vermilion" title="朱砂红" style="background:hsl(6 54% 49%)"></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: 关于 -->
+          <div class="settings-body hidden" data-spage="about">
+            <div class="about-box">
+              <img src="./icon-dotmatrix-preview.png" alt="Caca" />
+              <h4>Caca</h4>
+              <span>v0.1.0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Icon & Interaction Hint Strip -->
+  <div class="spec-strip">
+    <div class="icon-sizes">
+      <div class="icon-sample"><img src="./icon-dotmatrix-preview.png" style="width:76px;height:76px;border-radius:18px" /><span>76 px</span></div>
+      <div class="icon-sample"><img src="./icon-dotmatrix-preview.png" style="width:44px;height:44px;border-radius:10px" /><span>44 px</span></div>
+      <div class="icon-sample"><img src="./icon-dotmatrix-preview.png" style="width:24px;height:24px;border-radius:6px" /><span>24 px</span></div>
+    </div>
+    <div class="hints">
+      <b>交互可直接试玩：</b>① 日历里<b>再次点击已选中的 27 日</b>切换查看整月 ② 点日历右上 <b>⤢</b> 展开完全日历看每日重点笔记 ③ <b>双击任意笔记或日历胶囊</b>直接进写作页 ④ 切 <b>窄窗</b> 看写作页自动收起预览 ⑤ 点左下角 <b>设置 → 外观</b> 实时切换 5 种主题色
+    </div>
+  </div>
+
+</div>
+
+<script>
+  const appWin = document.getElementById('appWin');
+  const sidebar = document.getElementById('sidebar');
+  const stageWrap = document.getElementById('stageWrap');
+  const loginView = document.getElementById('loginView');
+  const browseHeader = document.getElementById('browseHeader');
+  const editorHeader = document.getElementById('editorHeader');
+  const calendarView = document.getElementById('calendarView');
+  const fullCalendarView = document.getElementById('fullCalendarView');
+  const fullCalControls = document.getElementById('fullCalControls');
+  const collapseCalBtn = document.getElementById('collapseCalBtn');
+  const timelineView = document.getElementById('timelineView');
+  const editorView = document.getElementById('editorView');
+  const stageTitle = document.getElementById('stageTitle');
+  const stageSub = document.getElementById('stageSub');
+  const calFeed = document.getElementById('calFeed');
+  const timelineFeed = document.getElementById('timelineFeed');
+  const calGrid = document.getElementById('calGrid');
+  const fullCalGrid = document.getElementById('fullCalGrid');
+  const settingsBackdrop = document.getElementById('settingsBackdrop');
+
+  const sampleMemos = {
+    27: [
+      {
+        title: '高斯积分与笔记排版',
+        pinned: true,
+        time: '16:20',
+        tags: ['笔记', '鹦鹉'],
+        html: `
+          <h1>高斯积分与笔记排版</h1>
+          <p>行内公式 <math display="inline"><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></math> 与正文紧贴，行内代码 <code>/api/memos</code> 缩放为 0.85em。</p>
+          <div class="math-block">
+            <math display="block">
+              <msubsup><mo>∫</mo><mrow><mo>−</mo><mo>∞</mo></mrow><mo>∞</mo></msubsup>
+              <msup><mi>e</mi><mrow><mo>−</mo><msup><mi>x</mi><mn>2</mn></msup></mrow></msup>
+              <mspace width="0.16em"></mspace><mi>d</mi><mi>x</mi><mo>=</mo><msqrt><mi>π</mi></msqrt>
+            </math>
+          </div>
+          <ul class="task-list">
+            <li class="task-item done"><span class="task-box done">✓</span><span>墨绿色主色调 + Sunbeam 极简交互</span></li>
+            <li class="task-item"><span class="task-box"></span><span>双击卡片即可进入编辑</span></li>
+          </ul>
+        `
+      },
+      {
+        title: '把 Caca 摆在窗台晒太阳',
+        time: '10:08',
+        tags: ['鹦鹉'],
+        html: `<p>今天把 Caca 摆在窗台晒太阳，圆滚滚坐着特别可爱。</p>`
+      }
+    ],
+    26: [
+      {
+        title: '周末清单：整理线材与接口测试',
+        time: '16:39',
+        tags: ['生活'],
+        html: `<h2>周末清单</h2><ul><li>整理桌面的线材</li><li>测试 Memos v26.11 接口同步</li></ul>`
+      }
+    ],
+    24: [
+      {
+        title: '二次方程求根公式笔记',
+        time: '21:15',
+        tags: ['笔记'],
+        html: `<p>二次方程求根公式 <math display="inline"><mi>x</mi><mo>=</mo><mfrac><mrow><mo>−</mo><mi>b</mi><mo>±</mo><msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>−</mo><mn>4</mn><mi>a</mi><mi>c</mi></msqrt></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac></math></p>`
+      }
+    ],
+    18: [
+      { title: 'Caca 客户端初稿构思', pinned: true, time: '14:10', tags: ['笔记'], html: `<p>把 Memos 的日历、时间线与视图做成轻快的原生客户端。</p>` },
+      { title: '买新的小米和墨鱼骨', time: '18:40', tags: ['鹦鹉'], html: `<p>记得给小鹦鹉补一点小米和墨鱼骨。</p>` },
+      { title: '咖啡豆烘焙记录', time: '20:05', tags: ['生活'], html: `<p>耶加雪菲水洗，92°C 冲煮两分钟，花香很干净。</p>` }
+    ],
+    12: [
+      { title: '阅读《设计中的设计》摘录', time: '22:30', tags: ['笔记'], html: `<p>简洁不是空无一物，而是让每一处留白都有方向。</p>` }
+    ],
+    5: [
+      { title: '12 月目标与安排', pinned: true, time: '09:15', tags: ['生活'], html: `<p>把几个常年拖延的小工具都整理收尾。</p>` }
+    ]
+  };
+
+  let selectedDay = 27; // null = whole month
+  let fullCalendarMode = false;
+
+  function memoCardHTML(m, datePrefix = '') {
+    const tags = m.tags.map(t => `<button class="tag-chip">#${t}</button>`).join('');
+    return `
+      <article class="memo-item" title="双击直接编辑" ondblclick="setScreen('editor')">
+        <div class="memo-meta">
+          <span>${datePrefix}${m.time}</span>
+          <div class="memo-actions">
+            <button class="icon-btn" title="更多">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="md">${m.html}</div>
+        ${tags ? `<div class="memo-tags">${tags}</div>` : ''}
+      </article>
+    `;
+  }
+
+  function renderSplitCalendar() {
+    const wds = ['一','二','三','四','五','六','日'];
+    let html = wds.map(w => `<div class="cal-wd">${w}</div>`).join('');
+    html += `<button class="cal-day muted">30</button>`;
+    for (let d = 1; d <= 31; d++) {
+      const has = !!sampleMemos[d];
+      const cls = ['cal-day'];
+      if (d === 27) cls.push('today');
+      if (selectedDay === d) cls.push('selected');
+      html += `<button class="${cls.join(' ')}" data-day="${d}"><span>${d}</span>${has ? '<span class="cal-dot"></span>' : ''}</button>`;
+    }
+    for (let d = 1; d <= 3; d++) html += `<button class="cal-day muted">${d}</button>`;
+    calGrid.innerHTML = html;
+
+    calGrid.querySelectorAll('[data-day]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = Number(btn.dataset.day);
+        // Clicking the already-selected day toggles to whole-month view!
+        selectedDay = (selectedDay === d) ? null : d;
+        renderSplitCalendar();
+        renderCalFeed();
+      });
+    });
+  }
+
+  function renderFullCalendar() {
+    let html = '';
+    // 35 cells: Nov 30 + Dec 1..31 + Jan 1..3
+    const cells = [{ d: 30, m: false }];
+    for (let d = 1; d <= 31; d++) cells.push({ d, m: true });
+    for (let d = 1; d <= 3; d++) cells.push({ d, m: false });
+
+    cells.forEach(c => {
+      const list = c.m ? (sampleMemos[c.d] || []) : [];
+      const shown = list.slice(0, 2);
+      const more = list.length > 2 ? `<span class="full-cell-more">+${list.length - 2}</span>` : '';
+      const pills = shown.map(item =>
+        `<div class="full-memo-pill ${item.pinned ? 'pinned' : ''}" title="双击编辑：${item.title}" ondblclick="setScreen('editor')">${item.title}</div>`
+      ).join('');
+      html += `
+        <div class="full-cell ${c.m ? '' : 'muted'}">
+          <div class="full-cell-head">
+            <span class="full-cell-num ${c.m && c.d === 27 ? 'today' : ''}" data-fday="${c.m ? c.d : ''}">${c.d}</span>
+            ${more}
+          </div>
+          ${pills}
+        </div>
+      `;
+    });
+    fullCalGrid.innerHTML = html;
+
+    // Clicking a date number in full calendar focuses that day in split view
+    fullCalGrid.querySelectorAll('[data-fday]').forEach(el => {
+      if (!el.dataset.fday) return;
+      el.addEventListener('click', () => {
+        selectedDay = Number(el.dataset.fday);
+        setScreen('calendar');
+      });
+    });
+  }
+
+  function renderCalFeed() {
+    if (selectedDay === null) {
+      stageTitle.textContent = '2026 年 12 月';
+      const days = Object.keys(sampleMemos).map(Number).sort((a,b) => b - a);
+      const all = [];
+      days.forEach(d => sampleMemos[d].forEach(m => all.push(memoCardHTML(m, `12-${String(d).padStart(2,'0')} `))));
+      stageSub.textContent = `${all.length} 条`;
+      calFeed.innerHTML = all.join('');
+      return;
+    }
+    stageTitle.textContent = `12 月 ${selectedDay} 日`;
+    const list = sampleMemos[selectedDay] || [];
+    stageSub.textContent = list.length ? `${list.length} 条` : '';
+    calFeed.innerHTML = list.length
+      ? list.map(m => memoCardHTML(m)).join('')
+      : `<div class="empty-state">这一天还没有记录</div>`;
+  }
+
+  function renderTimeline(title = '时间线') {
+    stageTitle.textContent = title;
+    const days = Object.keys(sampleMemos).map(Number).sort((a,b) => b - a);
+    const all = [];
+    days.forEach(d => sampleMemos[d].forEach(m => all.push(memoCardHTML(m, `12-${String(d).padStart(2,'0')} `))));
+    stageSub.textContent = `${all.length} 条`;
+    timelineFeed.innerHTML = all.join('');
+  }
+
+  function setScreen(sc) {
+    document.querySelectorAll('#screenSeg button').forEach(b => b.classList.toggle('active', b.dataset.screen === sc));
+    const isSettings = sc === 'settings';
+    settingsBackdrop.classList.toggle('hidden', !isSettings);
+    if (isSettings) return;
+
+    const isLogin = sc === 'login';
+    sidebar.classList.toggle('hidden', isLogin);
+    stageWrap.classList.toggle('hidden', isLogin);
+    loginView.classList.toggle('hidden', !isLogin);
+    if (isLogin) return;
+
+    const isEditor = sc === 'editor';
+    const isFullCal = sc === 'calendar-full';
+    const isSplitCal = sc === 'calendar';
+
+    browseHeader.classList.toggle('hidden', isEditor);
+    editorHeader.classList.toggle('hidden', !isEditor);
+    editorView.classList.toggle('hidden', !isEditor);
+    calendarView.classList.toggle('hidden', !isSplitCal);
+    fullCalendarView.classList.toggle('hidden', !isFullCal);
+    fullCalControls.classList.toggle('hidden', !isFullCal);
+    collapseCalBtn.classList.toggle('hidden', !isFullCal);
+    timelineView.classList.toggle('hidden', sc !== 'timeline');
+
+    document.querySelectorAll('.sidebar .nav-item').forEach(n => n.classList.remove('active'));
+    if (isSplitCal) {
+      document.querySelector('[data-nav="calendar"]').classList.add('active');
+      renderSplitCalendar();
+      renderCalFeed();
+    } else if (isFullCal) {
+      document.querySelector('[data-nav="calendar"]').classList.add('active');
+      stageTitle.textContent = '2026 年 12 月';
+      stageSub.textContent = '';
+      renderFullCalendar();
+    } else if (sc === 'timeline') {
+      document.querySelector('[data-nav="timeline"]').classList.add('active');
+      renderTimeline('时间线');
+    }
+  }
+
+  // Review Bar bindings
+  document.querySelectorAll('#screenSeg button').forEach(b => b.addEventListener('click', () => setScreen(b.dataset.screen)));
+  document.querySelectorAll('#widthSeg button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#widthSeg button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    appWin.classList.toggle('narrow', b.dataset.w === 'narrow');
+  }));
+
+  function setTheme(t) {
+    const isDark = t === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.body.classList.toggle('dark', isDark);
+    document.querySelectorAll('#themeSeg button').forEach(x => x.classList.toggle('active', x.dataset.theme === (isDark ? 'dark' : 'light')));
+    document.querySelectorAll('#settingsThemeSeg button').forEach(x => x.classList.toggle('active', x.dataset.stheme === t));
+  }
+  document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.theme)));
+  document.querySelectorAll('#settingsThemeSeg button').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.stheme)));
+
+  document.querySelectorAll('#osSeg button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#osSeg button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    appWin.classList.toggle('is-windows', b.dataset.os === 'win');
+  }));
+
+  // Accent switcher inside Settings -> 外观
+  document.querySelectorAll('#accentDots .accent-dot').forEach(dot => {
+    dot.addEventListener('click', () => {
+      document.querySelectorAll('#accentDots .accent-dot').forEach(d => d.classList.remove('active'));
+      dot.classList.add('active');
+      document.body.setAttribute('data-accent', dot.dataset.acc);
+    });
+  });
+
+  // Settings tabs
+  const tabLabels = { general: '通用', language: '语言', appearance: '外观', about: '关于' };
+  document.querySelectorAll('[data-stab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.stab;
+      document.querySelectorAll('[data-stab]').forEach(x => x.classList.toggle('active', x === btn));
+      document.querySelectorAll('[data-spage]').forEach(p => p.classList.toggle('hidden', p.dataset.spage !== id));
+      document.getElementById('settingsTabTitle').textContent = tabLabels[id];
+    });
+  });
+
+  // Language radio choices
+  document.querySelectorAll('#langChoices .choice-row').forEach(row => {
+    row.addEventListener('click', () => {
+      document.querySelectorAll('#langChoices .choice-row').forEach(r => r.classList.remove('active'));
+      row.classList.add('active');
+    });
+  });
+
+  document.getElementById('openSettingsBtn').addEventListener('click', () => setScreen('settings'));
+  document.getElementById('closeSettingsBtn').addEventListener('click', () => setScreen('calendar'));
+  document.getElementById('logoutBtn').addEventListener('click', () => { settingsBackdrop.classList.add('hidden'); setScreen('login'); });
+  document.getElementById('newMemoBtn').addEventListener('click', () => setScreen('editor'));
+  document.getElementById('editorBackBtn').addEventListener('click', () => setScreen('calendar'));
+  document.getElementById('editorSaveBtn').addEventListener('click', () => setScreen('calendar'));
+  document.getElementById('loginGoBtn').addEventListener('click', () => setScreen('calendar'));
+  document.getElementById('expandCalBtn').addEventListener('click', () => setScreen('calendar-full'));
+  document.getElementById('collapseCalBtn').addEventListener('click', () => setScreen('calendar'));
+  document.getElementById('calTodayBtn').addEventListener('click', () => { selectedDay = 27; renderSplitCalendar(); renderCalFeed(); });
+
+  document.querySelectorAll('.sidebar .nav-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const nav = item.dataset.nav;
+      if (nav === 'calendar') { setScreen('calendar'); return; }
+      setScreen('timeline');
+      document.querySelectorAll('.sidebar .nav-item').forEach(n => n.classList.remove('active'));
+      item.classList.add('active');
+      if (nav === 'view-life') renderTimeline('生活');
+      else if (nav === 'view-todo') renderTimeline('待办');
+      else if (nav === 'tag-note') renderTimeline('#笔记');
+      else if (nav === 'tag-caca') renderTimeline('#鹦鹉');
+      else renderTimeline('时间线');
+    });
+  });
+
+  document.getElementById('tagInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.value.trim()) {
+      const tag = e.target.value.trim().replace(/^#+/, '');
+      const chip = document.createElement('span');
+      chip.className = 'tag-chip';
+      chip.textContent = `#${tag} ×`;
+      chip.onclick = () => chip.remove();
+      e.target.parentNode.insertBefore(chip, e.target);
+      e.target.value = '';
+    }
+  });
+
+  renderSplitCalendar();
+  renderCalFeed();
+</script>
+</body>
+</html>

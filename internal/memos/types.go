@@ -1,0 +1,208 @@
+package memos
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+// S3BackupConfig stores S3-compatible backup endpoint settings.
+type S3BackupConfig struct {
+	Endpoint        string `json:"endpoint"`
+	Region          string `json:"region"`
+	Bucket          string `json:"bucket"`
+	Prefix          string `json:"prefix"`
+	AccessKeyID     string `json:"accessKeyId"`
+	SecretAccessKey string `json:"secretAccessKey"`
+	LastSyncTime    string `json:"lastSyncTime,omitempty"`
+	LastSyncSummary string `json:"lastSyncSummary,omitempty"`
+}
+
+// Config persists local desktop client settings and credentials.
+type Config struct {
+	ServerURL        string         `json:"serverUrl"`
+	AccessToken      string         `json:"accessToken"`
+	Username         string         `json:"username"`
+	Password         string         `json:"password,omitempty"`
+	Theme            string         `json:"theme"`    // system | dark | light
+	Accent           string         `json:"accent"`   // pine | sunbeam | cobalt | iris | vermilion
+	Language         string         `json:"language"` // zh-CN | zh-TW | en
+	SidebarHidden    bool           `json:"sidebarHidden"`
+	SidebarWidth     int            `json:"sidebarWidth"`
+	CalendarExpanded     bool           `json:"calendarExpanded"`
+	TodoTag              string         `json:"todoTag"`
+	DoneTag              string         `json:"doneTag"`
+	QuickCaptureShortcut string         `json:"quickCaptureShortcut,omitempty"`
+	Backup               S3BackupConfig `json:"backup"`
+}
+
+// InstanceProfile matches GET /api/instance/profile.
+type InstanceProfile struct {
+	Version     string `json:"version"`
+	Commit      string `json:"commit"`
+	Demo        bool   `json:"demo"`
+	InstanceURL string `json:"instanceUrl"`
+	AccessMode  string `json:"accessMode"`
+	NeedsSetup  bool   `json:"needsSetup"`
+}
+
+// User matches memos.api.User.
+type User struct {
+	Name        string `json:"name"` // users/{username}
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+	Email       string `json:"email"`
+	AvatarURL   string `json:"avatarUrl"`
+	Description string `json:"description"`
+	Role        string `json:"role"`
+	State       string `json:"state"`
+	CreateTime  string `json:"createTime"`
+	UpdateTime  string `json:"updateTime"`
+}
+
+// DisplayLabel returns the best human-readable label for a user.
+func (u User) DisplayLabel() string {
+	if s := strings.TrimSpace(u.DisplayName); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(u.Username); s != "" {
+		return s
+	}
+	return strings.TrimPrefix(u.Name, "users/")
+}
+
+// MemoTypeStats holds memo category counts inside UserStats.
+type MemoTypeStats struct {
+	LinkCount int `json:"linkCount"`
+	CodeCount int `json:"codeCount"`
+	TodoCount int `json:"todoCount"`
+	UndoCount int `json:"undoCount"`
+}
+
+// UserStats matches GET /api/users/{user}:getStats.
+type UserStats struct {
+	Name                   string         `json:"name"`
+	TotalMemoCount         int            `json:"totalMemoCount"`
+	MemoTypeStats          MemoTypeStats  `json:"memoTypeStats"`
+	TagCounts              map[string]int `json:"tagCounts"`
+	PinnedMemos            []string       `json:"pinnedMemos"`
+	MemoCreatedTimestamps  []string       `json:"memoCreatedTimestamps"`
+	MemoUpdatedTimestamps  []string       `json:"memoUpdatedTimestamps"`
+	AttachmentStorageBytes json.Number    `json:"attachmentStorageBytes"`
+}
+
+// MemoProperty holds server-extracted metadata from a memo's Markdown content.
+type MemoProperty struct {
+	Title              string `json:"title"`
+	HasLink            bool   `json:"hasLink"`
+	HasCode            bool   `json:"hasCode"`
+	HasTaskList        bool   `json:"hasTaskList"`
+	HasIncompleteTasks bool   `json:"hasIncompleteTasks"`
+	HasInlineImage     bool   `json:"hasInlineImage"`
+}
+
+// Attachment matches memos.api.Attachment.
+type Attachment struct {
+	Name         string      `json:"name,omitempty"` // attachments/{uid}
+	Creator      string      `json:"creator,omitempty"`
+	Filename     string      `json:"filename"`
+	Type         string      `json:"type"`
+	Content      string      `json:"content,omitempty"` // base64 on create
+	ExternalLink string      `json:"externalLink,omitempty"`
+	Size         json.Number `json:"size,omitempty"`
+	Memo         string      `json:"memo,omitempty"`
+	CreateTime   string      `json:"createTime,omitempty"`
+}
+
+// UID returns the identifier suffix from attachments/{uid}.
+func (a Attachment) UID() string {
+	return strings.TrimPrefix(a.Name, "attachments/")
+}
+
+// IsImage reports whether the attachment has an image MIME type or extension.
+func (a Attachment) IsImage() bool {
+	if strings.HasPrefix(strings.ToLower(a.Type), "image/") {
+		return true
+	}
+	lower := strings.ToLower(a.Filename)
+	for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// Reaction matches memos.api.Reaction.
+type Reaction struct {
+	Name         string `json:"name,omitempty"` // memos/{memo}/reactions/{reaction}
+	Creator      string `json:"creator,omitempty"`
+	ReactionType string `json:"reactionType"`
+	CreateTime   string `json:"createTime,omitempty"`
+}
+
+// Memo matches memos.api.Memo.
+type Memo struct {
+	Name         string       `json:"name,omitempty"` // memos/{uid}
+	Creator      string       `json:"creator,omitempty"`
+	Space        string       `json:"space,omitempty"`
+	Content      string       `json:"content"`
+	Visibility   string       `json:"visibility,omitempty"` // PRIVATE | PROTECTED | PUBLIC | SPACE
+	State        string       `json:"state,omitempty"`      // NORMAL | ARCHIVED
+	Pinned       bool         `json:"pinned,omitempty"`
+	Attachments  []Attachment `json:"attachments,omitempty"`
+	Reactions    []Reaction   `json:"reactions,omitempty"`
+	Tags         []string     `json:"tags,omitempty"`
+	Property     MemoProperty `json:"property,omitempty"`
+	Snippet      string       `json:"snippet,omitempty"`
+	CreateTime   string       `json:"createTime,omitempty"`
+	UpdateTime   string       `json:"updateTime,omitempty"`
+	CommentCount int          `json:"commentCount,omitempty"`
+}
+
+// CreatedAt parses CreateTime into local time.
+func (m Memo) CreatedAt() time.Time {
+	t, err := time.Parse(time.RFC3339, m.CreateTime)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.Local()
+}
+
+// UpdatedAt parses UpdateTime into local time.
+func (m Memo) UpdatedAt() time.Time {
+	t, err := time.Parse(time.RFC3339, m.UpdateTime)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.Local()
+}
+
+// MemoViewIcon represents MemoView.Icon oneof.
+type MemoViewIcon struct {
+	Emoji  string `json:"emoji,omitempty"`
+	Lucide string `json:"lucide,omitempty"`
+}
+
+// MemoView matches memos.api.MemoView.
+type MemoView struct {
+	Name   string        `json:"name,omitempty"` // users/{user}/views/{id}
+	Title  string        `json:"title"`
+	Filter string        `json:"filter"`
+	Icon   *MemoViewIcon `json:"icon,omitempty"`
+}
+
+// ListMemosOptions configures GET /api/memos.
+type ListMemosOptions struct {
+	PageSize  int
+	PageToken string
+	Filter    string
+	OrderBy   string
+	State     string // NORMAL | ARCHIVED
+}
+
+// ListMemosResponse matches ListMemosResponse.
+type ListMemosResponse struct {
+	Memos         []Memo `json:"memos"`
+	NextPageToken string `json:"nextPageToken"`
+}
