@@ -100,14 +100,15 @@ func (a *appModel) submitViewModal() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
+		var savedView memos.MemoView
 		var err error
 		if editName == "" {
-			_, err = a.client.CreateMemoView(ctx, userName, memos.MemoView{
+			savedView, err = a.client.CreateMemoView(ctx, userName, memos.MemoView{
 				Title:  title,
 				Filter: filter,
 			})
 		} else {
-			_, err = a.client.UpdateMemoView(ctx, memos.MemoView{
+			savedView, err = a.client.UpdateMemoView(ctx, memos.MemoView{
 				Name:   editName,
 				Title:  title,
 				Filter: filter,
@@ -122,6 +123,7 @@ func (a *appModel) submitViewModal() {
 			a.viewModalOpen.Set(false)
 			a.toast(a.trPeek("view.saved"))
 			a.refreshAll()
+			a.cloudSyncViewAsync(savedView)
 		})
 	}()
 }
@@ -147,6 +149,7 @@ func (a *appModel) confirmDeleteView(v memos.MemoView) {
 					}
 					a.toast(a.trPeek("view.deleted"))
 					a.loadStatsAndViews()
+					a.cloudDeleteViewAsync(v.Name)
 				})
 			}()
 		},
@@ -233,6 +236,7 @@ func (a *appModel) settingsModal() {
 					a.settingsNavItem("language", "settings.language", icGlobe)
 					a.settingsNavItem("appearance", "settings.appearance", icPalette)
 					a.settingsNavItem("ai", "settings.ai", icSparkles)
+					a.settingsNavItem("backup", "settings.backup", icCloud)
 					a.settingsNavItem("about", "settings.about", icInfo)
 				})
 			})
@@ -254,6 +258,8 @@ func (a *appModel) settingsModal() {
 							return a.tr("settings.appearance")
 						case "ai":
 							return a.tr("settings.ai")
+						case "backup":
+							return a.tr("settings.backup")
 						case "about":
 							return a.tr("settings.about")
 						default:
@@ -270,6 +276,7 @@ func (a *appModel) settingsModal() {
 						ui.Show(func() bool { return a.settingsTab.Get() == "language" }, func() { a.settingsLanguageTab() })
 						ui.Show(func() bool { return a.settingsTab.Get() == "appearance" }, func() { a.settingsAppearanceTab() })
 						ui.Show(func() bool { return a.settingsTab.Get() == "ai" }, func() { a.settingsAITab() })
+						ui.Show(func() bool { return a.settingsTab.Get() == "backup" }, func() { a.settingsBackupTab() })
 						ui.Show(func() bool { return a.settingsTab.Get() == "about" }, func() { a.settingsAboutTab() })
 					})
 				})
@@ -755,6 +762,134 @@ func (a *appModel) settingsAppearanceTab() {
 					})
 			}
 		})
+	})
+}
+
+// settingsBackupTab configures S3-compatible object-level cloud sync (auto-prefills from Memos).
+func (a *appModel) settingsBackupTab() {
+	s3Row := func(labelKey string, topDiv bool, sig *ui.Signal[string], ph string, secret bool) {
+		focused := ui.NewSignal(false)
+		if topDiv {
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(colBorder))
+		}
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Height(38),
+			s.Padding(0, 12),
+			s.Align(s.Center),
+			s.Gap(10),
+			s.Dynamic(func() s.Attr {
+				if focused.Get() {
+					return s.Background(colFlatFace)
+				}
+				return s.Background(colTransparent)
+			}),
+		).Children(func() {
+			ui.Text(a.trFn(labelKey)).Style(s.Width(76), s.Shrink(0), s.FontSize(12), s.TextColor(colTextMuted), s.SingleLine(true))
+			in := ui.TextInputBase(sig).
+				Placeholder(ph).
+				Password(secret).
+				OnSubmit(a.persistConfig)
+			in.Style(stBorderlessInput, s.Font(colMonoFont), s.FontSize(12)).OnFocus(func(f bool) {
+				focused.Set(f)
+				if !f {
+					a.persistConfig()
+				}
+			})
+		})
+	}
+
+	ui.Text(a.trFn("backup.s3Title")).Style(
+		s.FontSize(12),
+		s.FontWeight(s.Semibold),
+		s.TextColor(colTextMuted),
+		s.PaddingLeft(2),
+	)
+
+	tableCard(func() {
+		s3Row("backup.endpoint", false, a.s3Endpoint, "https://xxx.r2.cloudflarestorage.com", false)
+		s3Row("backup.region", true, a.s3Region, "auto", false)
+		s3Row("backup.bucket", true, a.s3Bucket, "memos-cloud", false)
+		s3Row("backup.prefix", true, a.s3Prefix, "caca-cloud", false)
+		s3Row("backup.accessKey", true, a.s3AccessKey, "AKIA...", false)
+		s3Row("backup.secretKey", true, a.s3SecretKey, "••••••••", true)
+	})
+
+	ui.Show(func() bool { return a.s3Msg.Get() != "" }, func() {
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Padding(7, 10),
+			s.Radius(8),
+			s.Dynamic(func() s.Attr {
+				if a.s3MsgOK.Get() {
+					return s.Background(colStatusDoneBG)
+				}
+				return s.Background(colDangerSoft)
+			}),
+		).Children(func() {
+			ui.Text(a.s3Msg).Style(
+				s.FontSize(12),
+				s.LineHeight(1.45),
+				s.TextColor(func() s.Color {
+					if a.s3MsgOK.Get() {
+						return colStatusDone
+					}
+					return colDanger
+				}),
+			)
+		})
+	})
+
+	ui.Show(func() bool { return a.s3LastSyncTime.Get() != "" }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(a.trFn("backup.lastSync")).Style(s.FontSize(11.5), s.TextColor(colTextFaint))
+			ui.Text(func() string {
+				if sum := a.s3LastSyncSummary.Get(); sum != "" {
+					return a.s3LastSyncTime.Get() + " · " + sum
+				}
+				return a.s3LastSyncTime.Get()
+			}).Style(s.Font(colMonoFont), s.FontSize(11.5), s.TextColor(colTextMuted), s.SingleLine(true))
+		})
+	})
+
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.ButtonBase().Style(stFlatBtn).
+			Label(a.trFn("backup.syncMemos")).
+			OnClick(func() { a.loadMemosStorageSetting(true) }).
+			Children(func() {
+				ui.Icon(icRefresh).Style(s.Size(13, 13), s.TextColor(colTextMuted))
+				ui.Text(a.trFn("backup.syncMemos"))
+			})
+
+		ui.ButtonBase().Style(stFlatBtn).
+			Disabled(func() bool { return a.s3Testing.Get() || a.s3Syncing.Get() }).
+			Label(a.trFn("backup.test")).
+			OnClick(a.testS3Backup).
+			Children(func() {
+				ui.Show(a.s3Testing, func() { a.pixelSpinner(3) })
+				ui.Text(func() string {
+					if a.s3Testing.Get() {
+						return a.tr("backup.testing")
+					}
+					return a.tr("backup.test")
+				})
+			})
+
+		ui.Spacer()
+
+		ui.ButtonBase().Style(a.primaryBtnStyle(), s.Padding(0, 14)).
+			Disabled(func() bool { return a.s3Syncing.Get() || a.s3Testing.Get() }).
+			Label(a.trFn("backup.syncNow")).
+			OnClick(a.syncS3BackupNow).
+			Children(func() {
+				ui.Show(a.s3Syncing, func() { a.pixelSpinnerOnPrimary(3) })
+				ui.Text(func() string {
+					if a.s3Syncing.Get() {
+						return a.tr("backup.syncing")
+					}
+					return a.tr("backup.syncNow")
+				})
+			})
 	})
 }
 

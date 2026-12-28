@@ -135,8 +135,8 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if _, ok := tt.Find("点击设置快捷键"); !ok {
 		t.Fatal("expected '点击设置快捷键' default label in General settings tab")
 	}
-	if _, ok := tt.Find("云端"); ok {
-		t.Fatal("expected S3 cloud/backup tab to be removed from Settings sidebar")
+	if _, ok := tt.Find("云端"); !ok {
+		t.Fatal("expected '云端' tab restored in Settings sidebar")
 	}
 
 	// 5a. Close window behavior radio defaults & switching.
@@ -188,6 +188,25 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatal("expected English UI after switching language to en")
 	}
 	app.setLanguage("zh-CN")
+
+	app.settingsTab.Set("backup")
+	tt.Frame()
+	if _, ok := tt.Find("S3兼容服务"); !ok {
+		t.Fatal("expected 'S3兼容服务' subtitle in Cloud settings tab")
+	}
+	if _, ok := tt.Find("从 Memos 读取"); !ok {
+		t.Fatal("expected '从 Memos 读取' button in Cloud settings tab")
+	}
+	if _, ok := tt.Find("立即同步"); !ok {
+		t.Fatal("expected Sync now button in Cloud settings tab")
+	}
+	app.s3Syncing.Set(true)
+	tt.Frame()
+	if _, ok := tt.Find("同步中..."); !ok {
+		t.Fatal("expected syncing label when s3Syncing is true")
+	}
+	app.s3Syncing.Set(false)
+	tt.Frame()
 
 	app.settingsTab.Set("about")
 	tt.Frame()

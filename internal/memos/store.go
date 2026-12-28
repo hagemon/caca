@@ -36,6 +36,10 @@ func (s *Store) Load() Config {
 		TodoTag:      "todo",
 		DoneTag:      "done",
 		CloseAction:  "tray",
+		Backup: S3BackupConfig{
+			Region: "auto",
+			Prefix: "caca-cloud",
+		},
 	}
 	data, err := os.ReadFile(s.path)
 	if err != nil {
@@ -65,6 +69,12 @@ func (s *Store) Load() Config {
 	}
 	if cfg.DoneTag == "" {
 		cfg.DoneTag = "done"
+	}
+	if cfg.Backup.Region == "" {
+		cfg.Backup.Region = "auto"
+	}
+	if cfg.Backup.Prefix == "" {
+		cfg.Backup.Prefix = "caca-cloud"
 	}
 	return cfg
 }

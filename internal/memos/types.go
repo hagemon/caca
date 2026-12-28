@@ -6,6 +6,54 @@ import (
 	"time"
 )
 
+// S3BackupConfig stores S3-compatible object-level cloud sync settings and ID mappings.
+type S3BackupConfig struct {
+	Endpoint        string            `json:"endpoint"`
+	Region          string            `json:"region"`
+	Bucket          string            `json:"bucket"`
+	Prefix          string            `json:"prefix"`
+	AccessKeyID     string            `json:"accessKeyId"`
+	SecretAccessKey string            `json:"secretAccessKey"`
+	LastSyncTime    string            `json:"lastSyncTime,omitempty"`
+	LastSyncSummary string            `json:"lastSyncSummary,omitempty"`
+	SyncedMemos     map[string]string `json:"syncedMemos,omitempty"` // syncId -> updateTime from last sync
+	MemoSyncMap     map[string]string `json:"memoSyncMap,omitempty"` // localMemoName -> syncId
+	ViewSyncMap     map[string]string `json:"viewSyncMap,omitempty"` // localViewName -> syncId
+	SyncedViews     map[string]bool   `json:"syncedViews,omitempty"` // syncId -> true
+}
+
+// IsConfigured reports whether minimum S3 endpoint credentials are present for cloud sync.
+func (c S3BackupConfig) IsConfigured() bool {
+	return strings.TrimSpace(c.Endpoint) != "" &&
+		strings.TrimSpace(c.Bucket) != "" &&
+		strings.TrimSpace(c.AccessKeyID) != "" &&
+		strings.TrimSpace(c.SecretAccessKey) != ""
+}
+
+// InstanceS3Config matches s3Config inside GET /api/instance/settings/STORAGE.
+type InstanceS3Config struct {
+	Endpoint    string `json:"endpoint"`
+	Region      string `json:"region"`
+	Bucket      string `json:"bucket"`
+	AccessKeyID string `json:"accessKeyId"`
+}
+
+// InstanceStorageEntry matches one entry in storageSetting.storages.
+type InstanceStorageEntry struct {
+	ID       string           `json:"id"`
+	Name     string           `json:"name"`
+	Type     string           `json:"type"`
+	S3Config InstanceS3Config `json:"s3Config"`
+}
+
+// InstanceStorageSetting matches GET /api/instance/settings/STORAGE.
+type InstanceStorageSetting struct {
+	Storages         []InstanceStorageEntry `json:"storages"`
+	DefaultStorageID string                 `json:"defaultStorageId"`
+	StorageType      string                 `json:"storageType"`
+	S3Config         InstanceS3Config       `json:"s3Config"`
+}
+
 // AIConfig stores optional client-side LLM configuration for Quick Note task decomposition.
 type AIConfig struct {
 	ProviderType string `json:"providerType,omitempty"` // DEEPSEEK | OPENAI | ANTHROPIC | GEMINI | OPENROUTER | OLLAMA | OPENAI_COMPATIBLE | ANTHROPIC_COMPATIBLE
@@ -79,8 +127,9 @@ type Config struct {
 	TodoTag              string   `json:"todoTag"`
 	DoneTag              string   `json:"doneTag"`
 	QuickCaptureShortcut string   `json:"quickCaptureShortcut,omitempty"`
-	CloseAction          string   `json:"closeAction,omitempty"` // tray | dock (macOS only) | quit
-	AI                   AIConfig `json:"ai"`
+	CloseAction          string         `json:"closeAction,omitempty"` // tray | dock (macOS only) | quit
+	AI                   AIConfig       `json:"ai"`
+	Backup               S3BackupConfig `json:"backup"`
 }
 
 // InstanceProfile matches GET /api/instance/profile.

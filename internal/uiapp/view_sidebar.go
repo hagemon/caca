@@ -55,11 +55,11 @@ func (a *appModel) sidebarView(progress *ui.Animated) {
 				ui.ButtonBase().Style(stIconBtn).
 					Label(a.trFn("nav.refresh")).
 					Tooltip(a.trFn("nav.refresh")).
-					Disabled(a.memosLoading).
+					Disabled(func() bool { return a.s3Syncing.Get() || a.memosLoading.Get() }).
 					OnClick(a.manualRefresh).
 					Children(func() {
 						ui.Show(
-							a.memosLoading,
+							func() bool { return a.s3Syncing.Get() || a.memosLoading.Get() },
 							func() { a.pixelSpinner(2.5) },
 							func() { ui.Icon(icRefresh).Style(s.Size(14, 14)) },
 						)

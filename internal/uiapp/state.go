@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"caca/internal/ai"
+	"caca/internal/backup"
 	"caca/internal/memos"
 	"caca/internal/updater"
 )
@@ -45,6 +46,11 @@ type appModel struct {
 	quickWin           *mygo.Window
 	quickCtx           *ui.Context
 	registeredShortcut string
+	s3SyncMu           sync.Mutex
+	s3SyncedMemos      map[string]string
+	s3MemoSyncMap      map[string]string
+	s3ViewSyncMap      map[string]string
+	s3SyncedViews      map[string]bool
 	sseCancel          context.CancelFunc
 	loadSeq            uint64
 	monthSeq           uint64
@@ -170,7 +176,21 @@ type appModel struct {
 
 	// Settings modal signals.
 	settingsOpen *ui.Signal[bool]
-	settingsTab  *ui.Signal[string] // general | language | appearance | about
+	settingsTab  *ui.Signal[string] // general | language | appearance | ai | backup | about
+
+	// S3 Cloud Sync settings & state.
+	s3Endpoint        *ui.Signal[string]
+	s3Region          *ui.Signal[string]
+	s3Bucket          *ui.Signal[string]
+	s3Prefix          *ui.Signal[string]
+	s3AccessKey       *ui.Signal[string]
+	s3SecretKey       *ui.Signal[string]
+	s3LastSyncTime    *ui.Signal[string]
+	s3LastSyncSummary *ui.Signal[string]
+	s3Testing         *ui.Signal[bool]
+	s3Syncing         *ui.Signal[bool]
+	s3Msg             *ui.Signal[string]
+	s3MsgOK           *ui.Signal[bool]
 
 	// Image lightbox preview modal signals.
 	lightboxOpen *ui.Signal[bool]
@@ -192,9 +212,13 @@ func newAppModel(store *memos.Store) *appModel {
 	today := now.Format("2006-01-02")
 
 	return &appModel{
-		store:    store,
-		client:   memos.NewClient(cfg.ServerURL, cfg.AccessToken),
-		imgCache: map[string]*ui.Bitmap{},
+		store:         store,
+		client:        memos.NewClient(cfg.ServerURL, cfg.AccessToken),
+		imgCache:      map[string]*ui.Bitmap{},
+		s3SyncedMemos: maps.Clone(cfg.Backup.SyncedMemos),
+		s3MemoSyncMap: maps.Clone(cfg.Backup.MemoSyncMap),
+		s3ViewSyncMap: maps.Clone(cfg.Backup.ViewSyncMap),
+		s3SyncedViews: maps.Clone(cfg.Backup.SyncedViews),
 
 		themeMode:     ui.NewSignal(cfg.Theme),
 		accentID:      ui.NewSignal(cfg.Accent),
@@ -293,6 +317,19 @@ func newAppModel(store *memos.Store) *appModel {
 
 		settingsOpen: ui.NewSignal(false),
 		settingsTab:  ui.NewSignal("general"),
+
+		s3Endpoint:        ui.NewSignal(cfg.Backup.Endpoint),
+		s3Region:          ui.NewSignal(cfg.Backup.Region),
+		s3Bucket:          ui.NewSignal(cfg.Backup.Bucket),
+		s3Prefix:          ui.NewSignal(cfg.Backup.Prefix),
+		s3AccessKey:       ui.NewSignal(cfg.Backup.AccessKeyID),
+		s3SecretKey:       ui.NewSignal(cfg.Backup.SecretAccessKey),
+		s3LastSyncTime:    ui.NewSignal(cfg.Backup.LastSyncTime),
+		s3LastSyncSummary: ui.NewSignal(cfg.Backup.LastSyncSummary),
+		s3Testing:         ui.NewSignal(false),
+		s3Syncing:         ui.NewSignal(false),
+		s3Msg:             ui.NewSignal(""),
+		s3MsgOK:           ui.NewSignal(false),
 
 		lightboxOpen: ui.NewSignal(false),
 		lightboxURL:  ui.NewSignal(""),
@@ -466,6 +503,29 @@ func (a *appModel) normalizedStatusTags() (todo, done string) {
 	return todo, done
 }
 
+func (a *appModel) currentS3Config() memos.S3BackupConfig {
+	a.mu.Lock()
+	syncedM := maps.Clone(a.s3SyncedMemos)
+	memoMap := maps.Clone(a.s3MemoSyncMap)
+	viewMap := maps.Clone(a.s3ViewSyncMap)
+	syncedV := maps.Clone(a.s3SyncedViews)
+	a.mu.Unlock()
+	return memos.S3BackupConfig{
+		Endpoint:        strings.TrimSpace(a.s3Endpoint.Peek()),
+		Region:          strings.TrimSpace(a.s3Region.Peek()),
+		Bucket:          strings.TrimSpace(a.s3Bucket.Peek()),
+		Prefix:          strings.TrimSpace(a.s3Prefix.Peek()),
+		AccessKeyID:     strings.TrimSpace(a.s3AccessKey.Peek()),
+		SecretAccessKey: strings.TrimSpace(a.s3SecretKey.Peek()),
+		LastSyncTime:    a.s3LastSyncTime.Peek(),
+		LastSyncSummary: a.s3LastSyncSummary.Peek(),
+		SyncedMemos:     syncedM,
+		MemoSyncMap:     memoMap,
+		ViewSyncMap:     viewMap,
+		SyncedViews:     syncedV,
+	}
+}
+
 func (a *appModel) persistConfig() {
 	todo, done := a.normalizedStatusTags()
 	cfg := memos.Config{
@@ -484,6 +544,7 @@ func (a *appModel) persistConfig() {
 		QuickCaptureShortcut: strings.TrimSpace(a.quickShortcut.Peek()),
 		CloseAction:          a.closeAction.Peek(),
 		AI:                   a.currentAIConfig(),
+		Backup:               a.currentS3Config(),
 	}
 	go func() {
 		_ = a.store.Save(cfg)
@@ -565,6 +626,10 @@ func (a *appModel) onLoginSuccess(urlStr string, u memos.User, prof memos.Instan
 	a.refreshAll()
 	a.startSSE()
 	a.loadMemosAISetting(false)
+	a.loadMemosStorageSetting(false)
+	if a.currentS3Config().IsConfigured() {
+		a.syncCloudFull(false)
+	}
 }
 
 func (a *appModel) signOut() {
@@ -1002,6 +1067,7 @@ func (a *appModel) toggleMemoStatus(m memos.Memo, target string) {
 			}
 			a.memosList.Set(cur)
 			a.loadStatsAndViews()
+			a.cloudSyncMemoAsync(updated.Name)
 		})
 	}()
 }
@@ -1050,9 +1116,305 @@ func (a *appModel) toggleMemoReaction(m memos.Memo, emoji string) {
 	}()
 }
 
-// manualRefresh refreshes memos, stats, calendar, and views from the Memos server.
+// S3 Cloud Sync actions (object-level incremental sync on edits + once on launch + manual refresh).
+func (a *appModel) loadMemosStorageSetting(force bool) {
+	if !a.loggedIn.Peek() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		st, err := a.client.GetInstanceStorageSetting(ctx)
+		a.post(func() {
+			if err != nil {
+				if force {
+					a.s3MsgOK.Set(false)
+					a.s3Msg.Set(err.Error())
+				}
+				return
+			}
+			var s3 memos.InstanceS3Config
+			for _, entry := range st.Storages {
+				if strings.EqualFold(entry.Type, "S3") && strings.TrimSpace(entry.S3Config.Endpoint) != "" {
+					s3 = entry.S3Config
+					if entry.ID == st.DefaultStorageID {
+						break
+					}
+				}
+			}
+			if s3.Endpoint == "" && strings.TrimSpace(st.S3Config.Endpoint) != "" {
+				s3 = st.S3Config
+			}
+			if s3.Endpoint == "" {
+				if force {
+					a.s3MsgOK.Set(false)
+					a.s3Msg.Set(a.trPeek("backup.noMemosS3"))
+				}
+				return
+			}
+
+			changed := false
+			if force || strings.TrimSpace(a.s3Endpoint.Peek()) == "" {
+				a.s3Endpoint.Set(strings.TrimSpace(s3.Endpoint))
+				changed = true
+			}
+			if force || strings.TrimSpace(a.s3Region.Peek()) == "" {
+				if r := strings.TrimSpace(s3.Region); r != "" {
+					a.s3Region.Set(r)
+					changed = true
+				}
+			}
+			if force || strings.TrimSpace(a.s3Bucket.Peek()) == "" {
+				if b := strings.TrimSpace(s3.Bucket); b != "" {
+					a.s3Bucket.Set(b)
+					changed = true
+				}
+			}
+			if force || strings.TrimSpace(a.s3AccessKey.Peek()) == "" {
+				if ak := strings.TrimSpace(s3.AccessKeyID); ak != "" {
+					a.s3AccessKey.Set(ak)
+					changed = true
+				}
+			}
+			if changed {
+				a.persistConfig()
+			}
+			if force {
+				a.s3MsgOK.Set(true)
+				a.s3Msg.Set(a.trPeek("backup.loadedMemos"))
+			}
+		})
+	}()
+}
+
+func (a *appModel) testS3Backup() {
+	if a.s3Testing.Peek() || a.s3Syncing.Peek() {
+		return
+	}
+	a.persistConfig()
+	cfg := a.currentS3Config()
+	a.s3Testing.Set(true)
+	a.s3Msg.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := backup.TestConnection(ctx, cfg)
+		a.post(func() {
+			a.s3Testing.Set(false)
+			if err != nil {
+				a.s3MsgOK.Set(false)
+				a.s3Msg.Set(err.Error())
+				return
+			}
+			a.s3MsgOK.Set(true)
+			a.s3Msg.Set(a.trPeek("backup.testOK"))
+		})
+	}()
+}
+
+func (a *appModel) syncS3BackupNow() {
+	a.syncCloudFull(true)
+}
+
+// manualRefresh refreshes local Memos data and reconciles with S3 cloud storage when configured.
 func (a *appModel) manualRefresh() {
 	a.refreshAll()
+	if a.currentS3Config().IsConfigured() {
+		a.syncCloudFull(true)
+	}
+}
+
+func (a *appModel) applyCloudMaps(memoMap, syncedMemos, viewMap map[string]string, syncedViews map[string]bool) {
+	a.mu.Lock()
+	if memoMap != nil {
+		a.s3MemoSyncMap = maps.Clone(memoMap)
+	}
+	if syncedMemos != nil {
+		a.s3SyncedMemos = maps.Clone(syncedMemos)
+	}
+	if viewMap != nil {
+		a.s3ViewSyncMap = maps.Clone(viewMap)
+	}
+	if syncedViews != nil {
+		a.s3SyncedViews = maps.Clone(syncedViews)
+	}
+	a.mu.Unlock()
+}
+
+func (a *appModel) syncCloudFull(interactive bool) {
+	if a.s3Syncing.Peek() || a.s3Testing.Peek() {
+		return
+	}
+	if interactive {
+		a.persistConfig()
+	}
+	cfg := a.currentS3Config()
+	if !cfg.IsConfigured() {
+		if interactive {
+			a.s3MsgOK.Set(false)
+			a.s3Msg.Set("请先完整填写 S3 Endpoint、Bucket、Access Key 与 Secret Key")
+		}
+		return
+	}
+	userName := a.currentUser.Peek().Name
+	a.s3Syncing.Set(true)
+	if interactive {
+		a.s3Msg.Set("")
+	}
+
+	go func() {
+		a.s3SyncMu.Lock()
+		defer a.s3SyncMu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		res, err := backup.SyncToS3(ctx, a.client, userName, a.currentS3Config())
+		a.post(func() {
+			a.s3Syncing.Set(false)
+			if err != nil {
+				if interactive {
+					a.s3MsgOK.Set(false)
+					a.s3Msg.Set(err.Error())
+				}
+				return
+			}
+			ts := res.SyncedAt.Format("2006-01-02 15:04")
+			summary := fmt.Sprintf("%d memos · %d files", res.MemoCount+res.ArchivedCount, res.AttachmentCount)
+			a.applyCloudMaps(res.MemoSyncMap, res.SyncedMemos, res.ViewSyncMap, res.SyncedViews)
+			a.s3LastSyncTime.Set(ts)
+			a.s3LastSyncSummary.Set(summary)
+			a.s3MsgOK.Set(true)
+			msg := a.trPeek("backup.synced")
+			if res.RestoredCount > 0 {
+				msg = a.trfPeek("backup.syncedRestored", res.RestoredCount)
+			}
+			a.s3Msg.Set(msg)
+			a.persistConfig()
+			if interactive || res.RestoredCount > 0 || res.UpdatedLocalCount > 0 || res.RestoredViews > 0 {
+				a.refreshAll()
+			}
+			if interactive || res.RestoredCount > 0 {
+				a.toast(msg)
+			}
+		})
+	}()
+}
+
+func (a *appModel) cloudSyncMemoAsync(memoName string) {
+	memoName = strings.TrimSpace(memoName)
+	if memoName == "" || !a.currentS3Config().IsConfigured() {
+		return
+	}
+	go func() {
+		a.s3SyncMu.Lock()
+		defer a.s3SyncMu.Unlock()
+
+		cfg := a.currentS3Config()
+		if !cfg.IsConfigured() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		m, err := a.client.GetMemo(ctx, memoName)
+		if err != nil {
+			return
+		}
+		delta, err := backup.SyncSingleMemo(ctx, a.client, cfg, m)
+		if err != nil {
+			a.post(func() {
+				a.s3MsgOK.Set(false)
+				a.s3Msg.Set(err.Error())
+			})
+			return
+		}
+		a.post(func() {
+			a.applyCloudMaps(delta.MemoSyncMap, delta.SyncedMemos, delta.ViewSyncMap, delta.SyncedViews)
+			a.s3LastSyncTime.Set(delta.SyncedAt.Format("2006-01-02 15:04"))
+			a.s3MsgOK.Set(true)
+			a.s3Msg.Set(a.trPeek("backup.synced"))
+			a.persistConfig()
+		})
+	}()
+}
+
+func (a *appModel) cloudDeleteMemoAsync(memoName string) {
+	memoName = strings.TrimSpace(memoName)
+	if memoName == "" || !a.currentS3Config().IsConfigured() {
+		return
+	}
+	go func() {
+		a.s3SyncMu.Lock()
+		defer a.s3SyncMu.Unlock()
+
+		cfg := a.currentS3Config()
+		if !cfg.IsConfigured() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		delta, err := backup.DeleteSingleMemo(ctx, cfg, memoName)
+		if err != nil {
+			return
+		}
+		a.post(func() {
+			a.applyCloudMaps(delta.MemoSyncMap, delta.SyncedMemos, delta.ViewSyncMap, delta.SyncedViews)
+			a.s3LastSyncTime.Set(delta.SyncedAt.Format("2006-01-02 15:04"))
+			a.persistConfig()
+		})
+	}()
+}
+
+func (a *appModel) cloudSyncViewAsync(v memos.MemoView) {
+	if !a.currentS3Config().IsConfigured() {
+		return
+	}
+	go func() {
+		a.s3SyncMu.Lock()
+		defer a.s3SyncMu.Unlock()
+
+		cfg := a.currentS3Config()
+		if !cfg.IsConfigured() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		delta, err := backup.SyncSingleView(ctx, cfg, v)
+		if err != nil {
+			return
+		}
+		a.post(func() {
+			a.applyCloudMaps(delta.MemoSyncMap, delta.SyncedMemos, delta.ViewSyncMap, delta.SyncedViews)
+			a.s3LastSyncTime.Set(delta.SyncedAt.Format("2006-01-02 15:04"))
+			a.persistConfig()
+		})
+	}()
+}
+
+func (a *appModel) cloudDeleteViewAsync(viewName string) {
+	if strings.TrimSpace(viewName) == "" || !a.currentS3Config().IsConfigured() {
+		return
+	}
+	go func() {
+		a.s3SyncMu.Lock()
+		defer a.s3SyncMu.Unlock()
+
+		cfg := a.currentS3Config()
+		if !cfg.IsConfigured() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		delta, err := backup.DeleteSingleView(ctx, cfg, viewName)
+		if err != nil {
+			return
+		}
+		a.post(func() {
+			a.applyCloudMaps(delta.MemoSyncMap, delta.SyncedMemos, delta.ViewSyncMap, delta.SyncedViews)
+			a.s3LastSyncTime.Set(delta.SyncedAt.Format("2006-01-02 15:04"))
+			a.persistConfig()
+		})
+	}()
 }
 
 // Memo actions.
@@ -1071,6 +1433,7 @@ func (a *appModel) toggleMemoPin(m memos.Memo) {
 				return
 			}
 			a.refreshAll()
+			a.cloudSyncMemoAsync(m.Name)
 		})
 	}()
 }
@@ -1096,6 +1459,7 @@ func (a *appModel) toggleMemoArchive(m memos.Memo) {
 			}
 			a.toast(a.trPeek(toastKey))
 			a.refreshAll()
+			a.cloudSyncMemoAsync(m.Name)
 		})
 	}()
 }
@@ -1125,7 +1489,9 @@ func (a *appModel) toggleMemoTask(m memos.Memo, line int, checked bool) {
 			if err != nil {
 				a.toast(err.Error())
 				a.loadMemos(false)
+				return
 			}
+			a.cloudSyncMemoAsync(m.Name)
 		})
 	}()
 }
@@ -1148,6 +1514,7 @@ func (a *appModel) confirmDeleteMemo(m memos.Memo) {
 					}
 					a.toast(a.trPeek("memo.deleted"))
 					a.refreshAll()
+					a.cloudDeleteMemoAsync(m.Name)
 				})
 			}()
 		},

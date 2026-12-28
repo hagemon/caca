@@ -476,6 +476,9 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 				a.editorOrigTime = savedTime
 			}
 			a.refreshAll()
+			if savedName != "" {
+				a.cloudSyncMemoAsync(savedName)
+			}
 			if closeAfter {
 				a.editorOpen.Set(false)
 				a.editorSavedMsg.Set("")

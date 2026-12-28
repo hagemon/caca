@@ -243,9 +243,11 @@ func (a *appModel) submitQuickCapture() {
 			a.closeQuickCaptureWindow()
 		})
 		if err == nil {
+			createdName := created.Name
 			a.post(func() {
 				a.refreshAll()
 				a.toast(a.trPeek("editor.published"))
+				a.cloudSyncMemoAsync(createdName)
 			})
 		}
 	}()
@@ -320,7 +322,7 @@ func (a *appModel) publishDecomposedTasks() {
 		now := time.Now()
 		todayStr := now.Format("2006-01-02")
 
-		createdCount := 0
+		var createdNames []string
 		var firstErr error
 		for i, t := range tasks {
 			payload := memos.Memo{
@@ -334,11 +336,12 @@ func (a *appModel) publishDecomposedTasks() {
 					payload.CreateTime = ts.UTC().Format(time.RFC3339)
 				}
 			}
-			if _, err := a.client.CreateMemo(ctx, payload); err != nil {
+			createdMemo, err := a.client.CreateMemo(ctx, payload)
+			if err != nil {
 				firstErr = err
 				break
 			}
-			createdCount++
+			createdNames = append(createdNames, createdMemo.Name)
 		}
 
 		a.postQuick(func() {
@@ -358,7 +361,10 @@ func (a *appModel) publishDecomposedTasks() {
 		if firstErr == nil {
 			a.post(func() {
 				a.refreshAll()
-				a.toast(a.trfPeek("quick.publishedMany", createdCount))
+				a.toast(a.trfPeek("quick.publishedMany", len(createdNames)))
+				for _, name := range createdNames {
+					a.cloudSyncMemoAsync(name)
+				}
 			})
 		}
 	}()

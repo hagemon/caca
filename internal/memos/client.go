@@ -240,6 +240,15 @@ func (c *Client) GetInstanceAISetting(ctx context.Context) (InstanceAISetting, e
 	return resp.AISetting, err
 }
 
+// GetInstanceStorageSetting calls GET /api/instance/settings/STORAGE to read configured S3 endpoint/bucket/key ID.
+func (c *Client) GetInstanceStorageSetting(ctx context.Context) (InstanceStorageSetting, error) {
+	var resp struct {
+		StorageSetting InstanceStorageSetting `json:"storageSetting"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, "/api/instance/settings/STORAGE", nil, &resp, true)
+	return resp.StorageSetting, err
+}
+
 // SignInPassword authenticates using POST /api/auth/signin with passwordCredentials.
 func (c *Client) SignInPassword(ctx context.Context, username, password string) (User, string, error) {
 	payload := map[string]any{
