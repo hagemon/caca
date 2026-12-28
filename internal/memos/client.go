@@ -231,6 +231,15 @@ func (c *Client) GetInstanceProfile(ctx context.Context) (InstanceProfile, error
 	return p, err
 }
 
+// GetInstanceAISetting calls GET /api/instance/settings/AI to read configured providers & text model.
+func (c *Client) GetInstanceAISetting(ctx context.Context) (InstanceAISetting, error) {
+	var resp struct {
+		AISetting InstanceAISetting `json:"aiSetting"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, "/api/instance/settings/AI", nil, &resp, true)
+	return resp.AISetting, err
+}
+
 // SignInPassword authenticates using POST /api/auth/signin with passwordCredentials.
 func (c *Client) SignInPassword(ctx context.Context, username, password string) (User, string, error) {
 	payload := map[string]any{

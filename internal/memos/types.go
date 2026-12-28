@@ -6,25 +6,81 @@ import (
 	"time"
 )
 
+// AIConfig stores optional client-side LLM configuration for Quick Note task decomposition.
+type AIConfig struct {
+	ProviderType string `json:"providerType,omitempty"` // DEEPSEEK | OPENAI | ANTHROPIC | GEMINI | OPENROUTER | OLLAMA | OPENAI_COMPATIBLE | ANTHROPIC_COMPATIBLE
+	Endpoint     string `json:"endpoint,omitempty"`
+	Model        string `json:"model,omitempty"`
+	APIKey       string `json:"apiKey,omitempty"`
+}
+
+// IsReady reports whether the client has an API key (and endpoint/model) configured.
+func (c AIConfig) IsReady() bool {
+	if strings.TrimSpace(c.Endpoint) == "" || strings.TrimSpace(c.Model) == "" {
+		return false
+	}
+	return strings.TrimSpace(c.APIKey) != ""
+}
+
+// DefaultAIEndpoint returns the standard API base URL for known Memos AI provider types.
+func DefaultAIEndpoint(providerType string) string {
+	switch strings.ToUpper(strings.TrimSpace(providerType)) {
+	case "DEEPSEEK":
+		return "https://api.deepseek.com/v1"
+	case "OPENAI":
+		return "https://api.openai.com/v1"
+	case "OPENROUTER":
+		return "https://openrouter.ai/api/v1"
+	case "GEMINI":
+		return "https://generativelanguage.googleapis.com/v1beta/openai"
+	case "ANTHROPIC":
+		return "https://api.anthropic.com/v1"
+	case "OLLAMA":
+		return "http://localhost:11434/v1"
+	default:
+		return ""
+	}
+}
+
+// AIProvider matches one provider entry from GET /api/instance/settings/AI.
+type AIProvider struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Type       string `json:"type"`
+	Endpoint   string `json:"endpoint"`
+	APIKeySet  bool   `json:"apiKeySet"`
+	APIKeyHint string `json:"apiKeyHint"`
+}
+
+// AITextGeneration matches textGeneration inside GET /api/instance/settings/AI.
+type AITextGeneration struct {
+	ProviderID string `json:"providerId"`
+	Model      string `json:"model"`
+}
+
+// InstanceAISetting matches GET /api/instance/settings/AI.
+type InstanceAISetting struct {
+	Providers      []AIProvider     `json:"providers"`
+	TextGeneration AITextGeneration `json:"textGeneration"`
+}
+
 // Config persists local desktop client settings and credentials.
 type Config struct {
-	ServerURL            string `json:"serverUrl"`
-	AccessToken          string `json:"accessToken"`
-	Username             string `json:"username"`
-	Password             string `json:"password,omitempty"`
-	Theme                string `json:"theme"`    // system | dark | light
-	Accent               string `json:"accent"`   // pine | sunbeam | cobalt | iris | vermilion
-	Language             string `json:"language"` // zh-CN | zh-TW | en
-	SidebarHidden        bool   `json:"sidebarHidden"`
-	SidebarWidth         int    `json:"sidebarWidth"`
-	CalendarExpanded     bool   `json:"calendarExpanded"`
-	TodoTag              string `json:"todoTag"`
-	DoneTag              string `json:"doneTag"`
-	QuickCaptureShortcut string `json:"quickCaptureShortcut,omitempty"`
-	CloseBehaviorSet     bool   `json:"closeBehaviorSet,omitempty"`
-	CloseHideDock        bool   `json:"closeHideDock"`
-	CloseHideTray        bool   `json:"closeHideTray"`
-	CloseQuitApp         bool   `json:"closeQuitApp"`
+	ServerURL            string   `json:"serverUrl"`
+	AccessToken          string   `json:"accessToken"`
+	Username             string   `json:"username"`
+	Password             string   `json:"password,omitempty"`
+	Theme                string   `json:"theme"`    // system | dark | light
+	Accent               string   `json:"accent"`   // pine | sunbeam | cobalt | iris | vermilion
+	Language             string   `json:"language"` // zh-CN | zh-TW | en
+	SidebarHidden        bool     `json:"sidebarHidden"`
+	SidebarWidth         int      `json:"sidebarWidth"`
+	CalendarExpanded     bool     `json:"calendarExpanded"`
+	TodoTag              string   `json:"todoTag"`
+	DoneTag              string   `json:"doneTag"`
+	QuickCaptureShortcut string   `json:"quickCaptureShortcut,omitempty"`
+	CloseAction          string   `json:"closeAction,omitempty"` // tray | dock (macOS only) | quit
+	AI                   AIConfig `json:"ai"`
 }
 
 // InstanceProfile matches GET /api/instance/profile.

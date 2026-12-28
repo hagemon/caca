@@ -14,6 +14,9 @@ var mygoManifestJSON []byte
 //go:embed assets/icon-ui.png
 var logoPNG []byte
 
+//go:embed assets/tray-template.png
+var trayTemplatePNG []byte
+
 func embeddedAssets() uiapp.Assets {
 	version := "0.1.0"
 	var manifest struct {
@@ -25,7 +28,8 @@ func embeddedAssets() uiapp.Assets {
 		}
 	}
 	return uiapp.Assets{
-		Version: version,
-		LogoPNG: logoPNG,
+		Version:         version,
+		LogoPNG:         logoPNG,
+		TrayTemplatePNG: trayTemplatePNG,
 	}
 }

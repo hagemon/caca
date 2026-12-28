@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"caca/internal/ai"
 	"caca/internal/memos"
 )
 
@@ -137,40 +139,36 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatal("expected S3 cloud/backup tab to be removed from Settings sidebar")
 	}
 
-	// 5a. Close window behavior defaults & checkbox mutual exclusion logic.
-	if !app.closeHideDock.Peek() || app.closeHideTray.Peek() || app.closeQuitApp.Peek() {
-		t.Fatalf("unexpected default close behavior: dock=%v tray=%v quit=%v",
-			app.closeHideDock.Peek(), app.closeHideTray.Peek(), app.closeQuitApp.Peek())
+	// 5a. Close window behavior radio defaults & switching.
+	if app.closeAction.Peek() != "tray" {
+		t.Fatalf("expected default closeAction 'tray', got %q", app.closeAction.Peek())
 	}
-	// Cannot check Quit while Hide Dock is checked.
-	app.setCloseQuitApp(true)
-	if app.closeQuitApp.Peek() {
-		t.Fatal("expected Quit Caca to be blocked while Hide Dock is checked")
+	if runtime.GOOS == "darwin" {
+		if _, ok := tt.Find("菜单栏显示"); !ok {
+			t.Fatal("expected '菜单栏显示' radio option on macOS")
+		}
+		if _, ok := tt.Find("Dock 显示"); !ok {
+			t.Fatal("expected 'Dock 显示' radio option on macOS")
+		}
+		app.setCloseAction("dock")
+		if app.closeAction.Peek() != "dock" {
+			t.Fatalf("expected closeAction 'dock', got %q", app.closeAction.Peek())
+		}
 	}
-	// Uncheck Hide Dock -> now Quit Caca can be checked, hiding the other two checkboxes in UI!
-	app.setCloseHideDock(false)
-	app.setCloseQuitApp(true)
+	app.setCloseAction("quit")
+	if app.closeAction.Peek() != "quit" {
+		t.Fatalf("expected closeAction 'quit', got %q", app.closeAction.Peek())
+	}
+	app.setCloseAction("tray")
+
+	// 5a2. Settings -> AI tab renders Endpoint, Model, API Key, and Memos sync button.
+	app.settingsTab.Set("ai")
 	tt.Frame()
-	if !app.closeQuitApp.Peek() || app.closeHideDock.Peek() || app.closeHideTray.Peek() {
-		t.Fatal("expected Quit Caca enabled and other two unchecked")
+	if _, ok := tt.Find("从 Memos 读取"); !ok {
+		t.Fatal("expected '从 Memos 读取' button in Settings -> AI tab")
 	}
-	if _, ok := tt.Find("隐藏菜单栏"); ok {
-		t.Fatal("expected Hide Menu Bar checkbox to be hidden when Quit Caca is checked")
-	}
-	// Uncheck Quit Caca -> other two reappear; checking Hide Menu Bar blocks Quit Caca.
-	app.setCloseQuitApp(false)
+	app.settingsTab.Set("general")
 	tt.Frame()
-	if _, ok := tt.Find("隐藏菜单栏"); !ok {
-		t.Fatal("expected Hide Menu Bar checkbox to reappear when Quit Caca is unchecked")
-	}
-	app.setCloseHideTray(true)
-	app.setCloseQuitApp(true)
-	if app.closeQuitApp.Peek() {
-		t.Fatal("expected Quit Caca to be blocked while Hide Menu Bar is checked")
-	}
-	// Restore default: Hide Dock checked, Hide Menu Bar unchecked.
-	app.setCloseHideTray(false)
-	app.setCloseHideDock(true)
 
 	// Verify Option/Alt+letter macOS dead-key physical fallback in accelerator recorder.
 	if got := keyEventToAccelerator(ui.KeyEvent{Key: ui.KeyUnknown, Physical: ui.KeyN, Mods: ui.Alt}); got != "Alt+N" {
@@ -212,7 +210,7 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatalf("expected quickShortcut 'Cmd+Shift+M', got %q", app.quickShortcut.Peek())
 	}
 
-	// 5c. Quick Capture mini window view renders cleanly with date picker.
+	// 5c. Quick Capture mini window renders date picker & Task Decompose button (always visible, greyed out without key).
 	app.quickDate.Set("2026-12-25")
 	qtt := ui.NewTester(app.quickCaptureView, 460, 276)
 	defer qtt.Close()
@@ -223,6 +221,20 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if _, ok := qtt.Find("2026-12-25"); !ok {
 		t.Fatal("expected date picker showing selected date in quick capture window")
 	}
+	if _, ok := qtt.Find("任务拆解"); !ok {
+		t.Fatal("expected Task Decompose button always visible in quick capture window")
+	}
+	// Verify decomposed tasks preview UI renders cleanly.
+	app.quickTasks.Set([]ai.DecomposedTask{
+		{Date: "2026-12-29", Content: "写周报"},
+		{Date: "2026-12-30", Content: "买鸟粮"},
+	})
+	qtt.Frame()
+	if _, ok := qtt.Find("发布全部 (2)"); !ok {
+		t.Fatal("expected '发布全部 (2)' button in decomposed task preview")
+	}
+	app.quickTasks.Set([]ai.DecomposedTask{})
+	qtt.Frame()
 
 	// 5d. Editor top-right Date Picker & Todo/Done toggles (default OFF for new note).
 	app.openNewMemoEditor("2026-12-20")

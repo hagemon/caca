@@ -19,13 +19,15 @@ import (
 )
 
 type Assets struct {
-	Version string
-	LogoPNG []byte
+	Version         string
+	LogoPNG         []byte
+	TrayTemplatePNG []byte
 }
 
 var (
-	appVersion = "0.1.0"
-	logoPNG    []byte
+	appVersion      = "0.1.0"
+	logoPNG         []byte
+	trayTemplatePNG []byte
 )
 
 func applyAssets(assets Assets) {
@@ -34,6 +36,9 @@ func applyAssets(assets Assets) {
 	}
 	if len(assets.LogoPNG) > 0 {
 		logoPNG = assets.LogoPNG
+	}
+	if len(assets.TrayTemplatePNG) > 0 {
+		trayTemplatePNG = assets.TrayTemplatePNG
 	}
 }
 
@@ -469,6 +474,7 @@ func Run(assets Assets) {
 		win := mygo.NewWindow(opts)
 		app.setAppReady()
 		app.attachWindow(win)
+		app.rebuildTrayMenu()
 		app.syncTrayVisibility()
 
 		win.OnClose(func(e *mygo.CloseEvent) {

@@ -232,6 +232,7 @@ func (a *appModel) settingsModal() {
 					a.settingsNavItem("general", "settings.general", icSettings)
 					a.settingsNavItem("language", "settings.language", icGlobe)
 					a.settingsNavItem("appearance", "settings.appearance", icPalette)
+					a.settingsNavItem("ai", "settings.ai", icSparkles)
 					a.settingsNavItem("about", "settings.about", icInfo)
 				})
 			})
@@ -251,6 +252,8 @@ func (a *appModel) settingsModal() {
 							return a.tr("settings.language")
 						case "appearance":
 							return a.tr("settings.appearance")
+						case "ai":
+							return a.tr("settings.ai")
 						case "about":
 							return a.tr("settings.about")
 						default:
@@ -266,6 +269,7 @@ func (a *appModel) settingsModal() {
 						ui.Show(func() bool { return a.settingsTab.Get() == "general" }, func() { a.settingsGeneralTab() })
 						ui.Show(func() bool { return a.settingsTab.Get() == "language" }, func() { a.settingsLanguageTab() })
 						ui.Show(func() bool { return a.settingsTab.Get() == "appearance" }, func() { a.settingsAppearanceTab() })
+						ui.Show(func() bool { return a.settingsTab.Get() == "ai" }, func() { a.settingsAITab() })
 						ui.Show(func() bool { return a.settingsTab.Get() == "about" }, func() { a.settingsAboutTab() })
 					})
 				})
@@ -464,7 +468,7 @@ func (a *appModel) settingsGeneralTab() {
 		ui.Text(a.quickShortcutErr).Style(s.FontSize(11.5), s.TextColor(colDanger))
 	})
 
-	// Window close behavior checkboxes (zero explanatory copy; mutually exclusive via UI state).
+	// Window close behavior radio group (macOS: 3-way menu bar / Dock / close; Windows: 2-way tray / close).
 	tableCard(func() {
 		ui.Row().Style(
 			s.Width(s.Fill),
@@ -480,25 +484,15 @@ func (a *appModel) settingsGeneralTab() {
 				s.TextColor(colTextMuted),
 				s.SingleLine(true),
 			)
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
-				dockKey := "settings.closeHideDock"
-				if runtime.GOOS != "darwin" {
-					dockKey = "settings.closeHideTask"
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				if runtime.GOOS == "darwin" {
+					a.settingsRadioRow("settings.closeTrayMac", "tray")
+					a.settingsRadioRow("settings.closeDockMac", "dock")
+					a.settingsRadioRow("settings.closeQuitWin", "quit")
+				} else {
+					a.settingsRadioRow("settings.closeTrayWin", "tray")
+					a.settingsRadioRow("settings.closeQuitWin", "quit")
 				}
-				ui.Show(func() bool { return !a.closeQuitApp.Get() }, func() {
-					a.settingsCheckboxRow(dockKey, a.closeHideDock, func() bool { return false }, func() {
-						a.setCloseHideDock(!a.closeHideDock.Peek())
-					})
-					a.settingsCheckboxRow("settings.closeHideTray", a.closeHideTray, func() bool { return false }, func() {
-						a.setCloseHideTray(!a.closeHideTray.Peek())
-					})
-				})
-				a.settingsCheckboxRow(
-					"settings.closeQuit",
-					a.closeQuitApp,
-					func() bool { return a.closeHideDock.Get() || a.closeHideTray.Get() },
-					func() { a.setCloseQuitApp(!a.closeQuitApp.Peek()) },
-				)
 			})
 		})
 	})
@@ -514,7 +508,8 @@ func (a *appModel) settingsGeneralTab() {
 	})
 }
 
-func (a *appModel) settingsCheckboxRow(labelKey string, checked *ui.Signal[bool], disabled func() bool, onToggle func()) {
+func (a *appModel) settingsRadioRow(labelKey, value string) {
+	selected := ui.NewMemo(func() bool { return a.closeAction.Get() == value })
 	ui.ButtonBase().Style(
 		s.Width(s.Fill),
 		s.Height(26),
@@ -523,37 +518,137 @@ func (a *appModel) settingsCheckboxRow(labelKey string, checked *ui.Signal[bool]
 		s.Align(s.Center),
 		s.Justify(s.Start),
 		s.Gap(8),
-		s.Dynamic(func() s.Attr {
-			if disabled() {
-				return s.Of(s.Opacity(0.42), s.Cursor(s.CursorDefault))
-			}
-			return s.Of(s.Opacity(1), s.Cursor(s.CursorPointer), s.Hover(s.Background(colFlatFace)))
-		}),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(colFlatFace)),
 	).
-		Disabled(disabled).
 		Label(a.trFn(labelKey)).
-		OnClick(onToggle).
+		OnClick(func() { a.setCloseAction(value) }).
 		Children(func() {
 			ui.Box().Style(
 				s.Size(15, 15),
-				s.Radius(4),
+				s.Radius(8),
 				s.Align(s.Center),
 				s.Justify(s.Center),
-				s.BorderWidth(1.2),
+				s.BorderWidth(1.4),
 				s.Shrink(0),
 				s.Dynamic(func() s.Attr {
-					if checked.Get() {
-						return s.Of(s.Background(a.accentColor()), s.BorderColor(a.accentColor()))
+					if selected.Get() {
+						return s.Of(s.Background(colCard), s.BorderColor(a.accentColor()))
 					}
 					return s.Of(s.Background(colCard), s.BorderColor(colBorderHover))
 				}),
 			).Children(func() {
-				ui.Show(checked, func() {
-					ui.Icon(icCheck).Style(s.Size(10.5, 10.5), s.TextColor(a.accentFG))
+				ui.Show(selected, func() {
+					ui.Box().Style(s.Size(7, 7), s.Radius(4), s.Background(a.accentColor))
 				})
 			})
 			ui.Text(a.trFn(labelKey)).Style(s.FontSize(12.5), s.TextColor(colText), s.SingleLine(true))
 		})
+}
+
+func (a *appModel) settingsAITab() {
+	tableCard(func() {
+		formRow(a.trFn("ai.endpoint"), false, func(setFocus func(bool)) {
+			in := ui.TextInputBase(a.aiEndpoint).
+				Placeholder("https://api.deepseek.com/v1").
+				OnSubmit(a.persistConfig)
+			in.Style(stBorderlessInput, s.Font(colMonoFont), s.FontSize(12)).OnFocus(func(f bool) {
+				setFocus(f)
+				if !f {
+					a.persistConfig()
+				}
+			})
+		})
+		formRow(a.trFn("ai.model"), true, func(setFocus func(bool)) {
+			in := ui.TextInputBase(a.aiModel).
+				Placeholder("deepseek-flash").
+				OnSubmit(a.persistConfig)
+			in.Style(stBorderlessInput, s.Font(colMonoFont), s.FontSize(12)).OnFocus(func(f bool) {
+				setFocus(f)
+				if !f {
+					a.persistConfig()
+				}
+			})
+		})
+		formRow(a.trFn("ai.apiKey"), true, func(setFocus func(bool)) {
+			in := ui.TextInputBase(a.aiAPIKey).
+				Password(func() bool { return !a.aiShowKey.Get() }).
+				Placeholder(func() string {
+					if h := strings.TrimSpace(a.aiKeyHint.Get()); h != "" {
+						return h
+					}
+					return "sk-..."
+				}).
+				OnSubmit(a.persistConfig)
+			in.Style(stBorderlessInput, s.Font(colMonoFont), s.FontSize(12)).OnFocus(func(f bool) {
+				setFocus(f)
+				if !f {
+					a.persistConfig()
+				}
+			})
+			ui.ButtonBase().Style(stIconBtnSm).
+				Label("toggle").
+				OnClick(func() { a.aiShowKey.Set(!a.aiShowKey.Peek()) }).
+				Children(func() {
+					ui.Show(
+						a.aiShowKey,
+						func() { ui.Icon(icEyeOff).Style(s.Size(14, 14)) },
+						func() { ui.Icon(icEye).Style(s.Size(14, 14)) },
+					)
+				})
+		})
+	})
+
+	ui.Show(func() bool { return a.aiMsg.Get() != "" }, func() {
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Padding(7, 10),
+			s.Radius(8),
+			s.Dynamic(func() s.Attr {
+				if a.aiMsgOK.Get() {
+					return s.Background(colStatusDoneBG)
+				}
+				return s.Background(colDangerSoft)
+			}),
+		).Children(func() {
+			ui.Text(a.aiMsg).Style(
+				s.FontSize(12),
+				s.LineHeight(1.45),
+				s.TextColor(func() s.Color {
+					if a.aiMsgOK.Get() {
+						return colStatusDone
+					}
+					return colDanger
+				}),
+			)
+		})
+	})
+
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.ButtonBase().Style(stFlatBtn).
+			Label(a.trFn("ai.syncMemos")).
+			OnClick(func() { a.loadMemosAISetting(true) }).
+			Children(func() {
+				ui.Icon(icRefresh).Style(s.Size(13, 13), s.TextColor(colTextMuted))
+				ui.Text(a.trFn("ai.syncMemos"))
+			})
+
+		ui.Spacer()
+
+		ui.ButtonBase().Style(stFlatBtn).
+			Disabled(a.aiTesting).
+			Label(a.trFn("ai.test")).
+			OnClick(a.testAIConnection).
+			Children(func() {
+				ui.Show(a.aiTesting, func() { a.pixelSpinner(3) })
+				ui.Text(func() string {
+					if a.aiTesting.Get() {
+						return a.tr("ai.testing")
+					}
+					return a.tr("ai.test")
+				})
+			})
+	})
 }
 
 func staticInfoRow[L, V ui.StringValue](label L, topDivider bool, val V, mono bool) {

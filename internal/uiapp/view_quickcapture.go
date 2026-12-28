@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"caca/internal/ai"
 	"caca/internal/memos"
 )
 
@@ -62,6 +64,7 @@ func (a *appModel) openQuickCaptureWindow() {
 	a.quickError.Set("")
 	if strings.TrimSpace(a.quickContent.Peek()) == "" {
 		a.quickDate.Set(time.Now().Format("2006-01-02"))
+		a.quickTasks.Set([]ai.DecomposedTask{})
 	}
 
 	a.mu.Lock()
@@ -248,6 +251,119 @@ func (a *appModel) submitQuickCapture() {
 	}()
 }
 
+func (a *appModel) decomposeQuickNote() {
+	if a.quickDecomposing.Peek() || a.quickSaving.Peek() {
+		return
+	}
+	cfg := a.currentAIConfig()
+	if !cfg.IsReady() {
+		return
+	}
+	text := strings.TrimSpace(a.quickContent.Peek())
+	if text == "" {
+		a.quickError.Set(a.trPeek("editor.emptyErr"))
+		return
+	}
+	baseDate := strings.TrimSpace(a.quickDate.Peek())
+	if baseDate == "" {
+		baseDate = time.Now().Format("2006-01-02")
+	}
+	todoT, _ := a.normalizedStatusTags()
+
+	a.quickDecomposing.Set(true)
+	a.quickError.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		tasks, err := ai.DecomposeTasks(ctx, cfg, text, baseDate, todoT)
+		a.postQuick(func() {
+			a.quickDecomposing.Set(false)
+			if err != nil {
+				a.quickError.Set(err.Error())
+				return
+			}
+			a.quickTasks.Set(tasks)
+		})
+	}()
+}
+
+func (a *appModel) removeDecomposedTask(idx int) {
+	cur := slices.Clone(a.quickTasks.Peek())
+	if idx < 0 || idx >= len(cur) {
+		return
+	}
+	cur = append(cur[:idx], cur[idx+1:]...)
+	a.quickTasks.Set(cur)
+}
+
+func (a *appModel) publishDecomposedTasks() {
+	if a.quickSaving.Peek() {
+		return
+	}
+	tasks := slices.Clone(a.quickTasks.Peek())
+	if len(tasks) == 0 {
+		return
+	}
+	vis := a.quickVisibility.Peek()
+	if vis == "" {
+		vis = "PRIVATE"
+	}
+	todoT, _ := a.normalizedStatusTags()
+
+	a.quickSaving.Set(true)
+	a.quickError.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		now := time.Now()
+		todayStr := now.Format("2006-01-02")
+
+		createdCount := 0
+		var firstErr error
+		for i, t := range tasks {
+			payload := memos.Memo{
+				Content:    t.FormattedMarkdown(todoT),
+				Visibility: vis,
+				State:      "NORMAL",
+			}
+			if t.Date != "" && t.Date != todayStr {
+				if d, err := time.ParseInLocation("2006-01-02", t.Date, time.Local); err == nil {
+					ts := time.Date(d.Year(), d.Month(), d.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.Local).Add(time.Duration(i) * time.Second)
+					payload.CreateTime = ts.UTC().Format(time.RFC3339)
+				}
+			}
+			if _, err := a.client.CreateMemo(ctx, payload); err != nil {
+				firstErr = err
+				break
+			}
+			createdCount++
+		}
+
+		a.postQuick(func() {
+			a.quickSaving.Set(false)
+			if firstErr != nil {
+				a.quickError.Set(firstErr.Error())
+				return
+			}
+			a.quickContent.Set("")
+			a.quickTasks.Set([]ai.DecomposedTask{})
+			a.quickDate.Set(time.Now().Format("2006-01-02"))
+			a.quickAttachments.Set([]memos.Attachment{})
+			a.quickTagInput.Set("")
+			a.quickError.Set("")
+			a.closeQuickCaptureWindow()
+		})
+		if firstErr == nil {
+			a.post(func() {
+				a.refreshAll()
+				a.toast(a.trfPeek("quick.publishedMany", createdCount))
+			})
+		}
+	}()
+}
+
 // quickCaptureView renders the compact floating memo-card editor window.
 // Top bar layout:
 // - macOS: native traffic lights on the LEFT, dot-matrix Caca icon on the FAR RIGHT.
@@ -257,10 +373,23 @@ func (a *appModel) quickCaptureView() {
 	a.attachQuickContext(c)
 
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		if len(a.quickTasks.Peek()) > 0 {
+			a.quickTasks.Set([]ai.DecomposedTask{})
+			return
+		}
 		a.closeQuickCaptureWindow()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
-		a.submitQuickCapture()
+		if len(a.quickTasks.Peek()) > 0 {
+			a.publishDecomposedTasks()
+		} else {
+			a.submitQuickCapture()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyT, func() {
+		if len(a.quickTasks.Peek()) == 0 {
+			a.decomposeQuickNote()
+		}
 	})
 
 	ui.Column().Style(
@@ -314,7 +443,7 @@ func (a *appModel) quickCaptureView() {
 			}
 		})
 
-		// 2. Memo-like Markdown editor body (paste images directly + Cmd/Ctrl+Enter to publish).
+		// 2. Memo-like Markdown editor body OR AI Decomposed Tasks preview list.
 		ui.Column().Style(
 			s.Grow(1),
 			s.MinHeight(0),
@@ -322,27 +451,80 @@ func (a *appModel) quickCaptureView() {
 			s.Padding(10, 14, 6, 14),
 			s.Gap(6),
 		).Children(func() {
-			ta := ui.TextAreaBase(a.quickContent).
-				Placeholder(a.trFn("quick.placeholder")).
-				OnPaste(a.handleQuickPaste).
-				OnSubmit(a.submitQuickCapture)
-			ta.Style(
-				s.Width(s.Fill),
-				s.Grow(1),
-				s.MinHeight(0),
-				s.Padding(2),
-				s.Background(colTransparent),
-				s.BorderWidth(0),
-				s.FontSize(14),
-				s.LineHeight(1.55),
-				s.TextColor(colText),
-			).AutoFocus()
-			a.quickAreaRef = ta
+			ui.Show(
+				func() bool { return len(a.quickTasks.Get()) > 0 },
+				func() {
+					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+						ui.Dynamic(func() {
+							tasks := a.quickTasks.Get()
+							todoT := memos.SanitizeTag(a.todoTag.Get())
+							if todoT == "" {
+								todoT = "todo"
+							}
+							ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+								for idx, item := range tasks {
+									i := idx
+									task := item
+									ui.Row().Style(
+										s.Width(s.Fill),
+										s.Padding(6, 8),
+										s.Radius(8),
+										s.Background(colBackground),
+										s.BorderWidth(1),
+										s.BorderColor(colBorder),
+										s.Align(s.Center),
+										s.Gap(7),
+									).Children(func() {
+										ui.Box().Style(
+											s.Padding(2, 6),
+											s.Radius(5),
+											s.Background(colFlatFace),
+											s.Shrink(0),
+										).Children(func() {
+											ui.Text(task.Date).Style(s.Font(colMonoFont), s.FontSize(10.5), s.TextColor(colTextMuted))
+										})
+										ui.Text(task.Content).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.TextColor(colText), s.SingleLine(true))
+										ui.Box().Style(
+											s.Padding(1, 6),
+											s.Radius(9),
+											s.Background(colStatusTodoBG),
+											s.Shrink(0),
+										).Children(func() {
+											ui.Text("#" + todoT).Style(s.FontSize(10.5), s.TextColor(colStatusTodo))
+										})
+										iconButton(icClose, 11, a.trFn("common.close"), stIconBtnSm, func() {
+											a.removeDecomposedTask(i)
+										})
+									})
+								}
+							})
+						})
+					})
+				},
+				func() {
+					ta := ui.TextAreaBase(a.quickContent).
+						Placeholder(a.trFn("quick.placeholder")).
+						OnPaste(a.handleQuickPaste).
+						OnSubmit(a.submitQuickCapture)
+					ta.Style(
+						s.Width(s.Fill),
+						s.Grow(1),
+						s.MinHeight(0),
+						s.Padding(2),
+						s.Background(colTransparent),
+						s.BorderWidth(0),
+						s.FontSize(14),
+						s.LineHeight(1.55),
+						s.TextColor(colText),
+					).AutoFocus()
+					a.quickAreaRef = ta
+				},
+			)
 
 			errorBanner(a.quickError)
 
 			// Compact pasted/uploaded attachment strip.
-			ui.Show(func() bool { return len(a.quickAttachments.Get()) > 0 }, func() {
+			ui.Show(func() bool { return len(a.quickTasks.Get()) == 0 && len(a.quickAttachments.Get()) > 0 }, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.For(a.quickAttachments, func(att memos.Attachment) string { return att.Name }, func(att memos.Attachment) {
 						ui.Row().Style(
@@ -364,7 +546,7 @@ func (a *appModel) quickCaptureView() {
 			})
 		})
 
-		// 3. Minimal bottom bar: image + inline tags + visibility + Publish.
+		// 3. Minimal bottom bar.
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Height(42),
@@ -375,117 +557,206 @@ func (a *appModel) quickCaptureView() {
 			s.BorderWidth(1, 0, 0, 0),
 			s.BorderColor(colBorder),
 		).Children(func() {
-			ui.ButtonBase().Style(stIconBtnSm).
-				Disabled(a.quickUploading).
-				Label(a.trFn("editor.image")).
-				Tooltip(a.trFn("editor.image")).
-				OnClick(a.pickAndUploadQuickImages).
-				Children(func() {
-					ui.Show(
-						a.quickUploading,
-						func() { a.pixelSpinner(2.5) },
-						func() { ui.Icon(icImage).Style(s.Size(14, 14)) },
-					)
-				})
+			ui.Show(
+				func() bool { return len(a.quickTasks.Get()) > 0 },
+				func() {
+					ui.ButtonBase().Style(stFlatBtn, s.Height(28), s.Padding(0, 10)).
+						Label(a.trFn("quick.backEdit")).
+						OnClick(func() { a.quickTasks.Set([]ai.DecomposedTask{}) }).
+						Children(func() { ui.Text(a.trFn("quick.backEdit")) })
 
-			// Quick tag chips + compact input.
-			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-				ui.Dynamic(func() {
-					tags := memos.ExtractTags(a.quickContent.Get())
-					limit := min(len(tags), 3)
-					for i := 0; i < limit; i++ {
-						tagName := tags[i]
-						ui.Row().Style(
-							s.Height(21),
-							s.Padding(0, 3, 0, 7),
-							s.Radius(10),
-							s.Background(colFlatFace),
+					ui.Spacer()
+
+					ui.ButtonBase().Style(a.primaryBtnStyle(), s.Height(28), s.Padding(0, 9, 0, 11), s.Gap(5), s.Shrink(0)).
+						Disabled(a.quickSaving).
+						Label(func() string { return a.trf("quick.publishAll", len(a.quickTasks.Get())) }).
+						Tooltip(publishShortcutTooltip()).
+						OnClick(a.publishDecomposedTasks).
+						Children(func() {
+							ui.Show(a.quickSaving, func() { a.pixelSpinnerOnPrimary(2.5) })
+							ui.Text(func() string {
+								if a.quickSaving.Get() {
+									return a.tr("editor.saving")
+								}
+								return a.trf("quick.publishAll", len(a.quickTasks.Get()))
+							})
+							ui.Show(func() bool { return !a.quickSaving.Get() }, func() {
+								a.publishShortcutIcons()
+							})
+						})
+				},
+				func() {
+					ui.ButtonBase().Style(stIconBtnSm).
+						Disabled(a.quickUploading).
+						Label(a.trFn("editor.image")).
+						Tooltip(a.trFn("editor.image")).
+						OnClick(a.pickAndUploadQuickImages).
+						Children(func() {
+							ui.Show(
+								a.quickUploading,
+								func() { a.pixelSpinner(2.5) },
+								func() { ui.Icon(icImage).Style(s.Size(14, 14)) },
+							)
+						})
+
+					// Quick tag chips + compact input.
+					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+						ui.Dynamic(func() {
+							tags := memos.ExtractTags(a.quickContent.Get())
+							limit := min(len(tags), 2)
+							for i := 0; i < limit; i++ {
+								tagName := tags[i]
+								ui.Row().Style(
+									s.Height(21),
+									s.Padding(0, 3, 0, 7),
+									s.Radius(10),
+									s.Background(colFlatFace),
+									s.Align(s.Center),
+									s.Gap(2),
+									s.Shrink(0),
+								).Children(func() {
+									ui.Text("#" + tagName).Style(s.FontSize(11), s.TextColor(colTextMuted), s.SingleLine(true))
+									iconButton(icClose, 9, "remove", stIconBtnSm, func() { a.removeQuickTag(tagName) })
+								})
+							}
+						})
+
+						ui.Box().Style(
+							s.Height(23),
+							s.Width(72),
+							s.Padding(0, 7),
+							s.Radius(11),
+							s.BorderWidth(1),
+							s.BorderColor(colBorder),
 							s.Align(s.Center),
-							s.Gap(2),
 							s.Shrink(0),
 						).Children(func() {
-							ui.Text("#" + tagName).Style(s.FontSize(11), s.TextColor(colTextMuted), s.SingleLine(true))
-							iconButton(icClose, 9, "remove", stIconBtnSm, func() { a.removeQuickTag(tagName) })
+							in := ui.TextInputBase(a.quickTagInput).
+								Placeholder(a.trFn("editor.tagPH")).
+								OnSubmit(func() { a.addQuickTag(a.quickTagInput.Peek()) })
+							in.Style(
+								s.Width(s.Fill),
+								s.Height(21),
+								s.Padding(0),
+								s.Background(colTransparent),
+								s.BorderWidth(0),
+								s.FontSize(11),
+								s.TextColor(colText),
+							)
 						})
-					}
-				})
+					})
 
-				ui.Box().Style(
-					s.Height(23),
-					s.Width(82),
-					s.Padding(0, 7),
-					s.Radius(11),
-					s.BorderWidth(1),
-					s.BorderColor(colBorder),
-					s.Align(s.Center),
-					s.Shrink(0),
-				).Children(func() {
-					in := ui.TextInputBase(a.quickTagInput).
-						Placeholder(a.trFn("editor.tagPH")).
-						OnSubmit(func() { a.addQuickTag(a.quickTagInput.Peek()) })
-					in.Style(
-						s.Width(s.Fill),
-						s.Height(21),
-						s.Padding(0),
-						s.Background(colTransparent),
-						s.BorderWidth(0),
-						s.FontSize(11),
-						s.TextColor(colText),
-					)
-				})
-			})
-
-			// Visibility selector.
-			visMenuOpen := ui.NewSignal(false)
-			ui.ButtonBase().Style(stIconBtnSm).
-				Label(a.trFn("editor.visPrivate")).
-				PopoverMenuButton(func(m *ui.Menu) {
-					cur := a.quickVisibility.Peek()
-					for _, opt := range []struct{ val, key string }{
-						{"PRIVATE", "editor.visPrivate"},
-						{"PROTECTED", "editor.visProtect"},
-						{"PUBLIC", "editor.visPublic"},
-					} {
-						v := opt.val
-						m.Item(a.trPeek(opt.key)).Checked(cur == v).OnClick(func() {
-							a.quickVisibility.Set(v)
+					// Visibility selector.
+					visMenuOpen := ui.NewSignal(false)
+					ui.ButtonBase().Style(stIconBtnSm).
+						Label(a.trFn("editor.visPrivate")).
+						PopoverMenuButton(func(m *ui.Menu) {
+							cur := a.quickVisibility.Peek()
+							for _, opt := range []struct{ val, key string }{
+								{"PRIVATE", "editor.visPrivate"},
+								{"PROTECTED", "editor.visProtect"},
+								{"PUBLIC", "editor.visPublic"},
+							} {
+								v := opt.val
+								m.Item(a.trPeek(opt.key)).Checked(cur == v).OnClick(func() {
+									a.quickVisibility.Set(v)
+								})
+							}
+						}, ui.PopoverMenuButtonOptions{
+							Placement: ui.Placement{Align: s.End, Offset: 4},
+							Open:      visMenuOpen,
+						}).
+						Children(func() {
+							ui.Dynamic(func() {
+								switch a.quickVisibility.Get() {
+								case "PUBLIC":
+									ui.Icon(icGlobe).Style(s.Size(14, 14))
+								case "PROTECTED":
+									ui.Icon(icUsers).Style(s.Size(14, 14))
+								default:
+									ui.Icon(icLock).Style(s.Size(14, 14))
+								}
+							})
 						})
-					}
-				}, ui.PopoverMenuButtonOptions{
-					Placement: ui.Placement{Align: s.End, Offset: 4},
-					Open:      visMenuOpen,
-				}).
-				Children(func() {
-					ui.Dynamic(func() {
-						switch a.quickVisibility.Get() {
-						case "PUBLIC":
-							ui.Icon(icGlobe).Style(s.Size(14, 14))
-						case "PROTECTED":
-							ui.Icon(icUsers).Style(s.Size(14, 14))
-						default:
-							ui.Icon(icLock).Style(s.Size(14, 14))
-						}
-					})
-				})
 
-			// Primary Publish button with compact shortcut icon hint on the right.
-			ui.ButtonBase().Style(a.primaryBtnStyle(), s.Height(28), s.Padding(0, 9, 0, 11), s.Gap(5), s.Shrink(0)).
-				Disabled(a.quickSaving).
-				Label(a.trFn("quick.publish")).
-				Tooltip(publishShortcutTooltip()).
-				OnClick(a.submitQuickCapture).
-				Children(func() {
-					ui.Show(a.quickSaving, func() { a.pixelSpinnerOnPrimary(2.5) })
-					ui.Text(func() string {
-						if a.quickSaving.Get() {
-							return a.tr("editor.saving")
-						}
-						return a.tr("quick.publish")
+					// AI Task Decompose button (always visible; greyed out with tooltip when AI key is not configured).
+					decomposeBtn := ui.ButtonBase().Style(
+						s.Height(28),
+						s.Padding(0, 8, 0, 7),
+						s.Radius(7),
+						s.Align(s.Center),
+						s.Gap(4),
+						s.FontSize(12),
+						s.FontWeight(s.Medium),
+						s.Shrink(0),
+						s.Dynamic(func() s.Attr {
+							if !a.aiIsConfigured() {
+								return s.Of(
+									s.Background(colFlatFace),
+									s.TextColor(colTextFaint),
+									s.Opacity(0.5),
+									s.Cursor(s.CursorDefault),
+								)
+							}
+							return s.Of(
+								s.Background(colFlatFace),
+								s.TextColor(colText),
+								s.Opacity(1),
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.Background(colFlatHover)),
+								s.Pressed(s.Background(colFlatPressed)),
+							)
+						}),
+					).
+						Label(a.trFn("quick.decompose")).
+						Tooltip(func() string {
+							if !a.aiIsConfigured() {
+								return a.tr("quick.noAIKey")
+							}
+							if runtime.GOOS == "darwin" {
+								return fmt.Sprintf("%s (⌘T)", a.tr("quick.decompose"))
+							}
+							return fmt.Sprintf("%s (Ctrl+T)", a.tr("quick.decompose"))
+						}).
+						OnClick(func() {
+							if a.aiIsConfigured() {
+								a.decomposeQuickNote()
+							}
+						})
+					decomposeBtn.Children(func() {
+						ui.Show(
+							a.quickDecomposing,
+							func() { a.pixelSpinner(2.5) },
+							func() { ui.Icon(icSparkles).Style(s.Size(13, 13)) },
+						)
+						ui.Text(func() string {
+							if a.quickDecomposing.Get() {
+								return a.tr("quick.decomposing")
+							}
+							return a.tr("quick.decompose")
+						})
 					})
-					ui.Show(func() bool { return !a.quickSaving.Get() }, func() {
-						a.publishShortcutIcons()
-					})
-				})
+
+					// Primary Publish button with compact shortcut icon hint on the right.
+					ui.ButtonBase().Style(a.primaryBtnStyle(), s.Height(28), s.Padding(0, 9, 0, 11), s.Gap(5), s.Shrink(0)).
+						Disabled(func() bool { return a.quickSaving.Get() || a.quickDecomposing.Get() }).
+						Label(a.trFn("quick.publish")).
+						Tooltip(publishShortcutTooltip()).
+						OnClick(a.submitQuickCapture).
+						Children(func() {
+							ui.Show(a.quickSaving, func() { a.pixelSpinnerOnPrimary(2.5) })
+							ui.Text(func() string {
+								if a.quickSaving.Get() {
+									return a.tr("editor.saving")
+								}
+								return a.tr("quick.publish")
+							})
+							ui.Show(func() bool { return !a.quickSaving.Get() }, func() {
+								a.publishShortcutIcons()
+							})
+						})
+				},
+			)
 		})
 	})
 }

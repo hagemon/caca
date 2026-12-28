@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"caca/internal/ai"
 	"caca/internal/memos"
 	"caca/internal/updater"
 )
@@ -66,11 +67,9 @@ type appModel struct {
 	sidebarHidden *ui.Signal[bool]
 	sidebarWidth  *ui.Signal[float32]
 	winMaximized  *ui.Signal[bool]
-	todoTag       *ui.Signal[string]
-	doneTag       *ui.Signal[string]
-	closeHideDock *ui.Signal[bool]
-	closeHideTray *ui.Signal[bool]
-	closeQuitApp  *ui.Signal[bool]
+	todoTag     *ui.Signal[string]
+	doneTag     *ui.Signal[string]
+	closeAction *ui.Signal[string] // tray | dock (macOS) | quit
 
 	// Auth & Login form signals.
 	loggedIn        *ui.Signal[bool]
@@ -139,8 +138,21 @@ type appModel struct {
 	quickTagInput          *ui.Signal[string]
 	quickSaving            *ui.Signal[bool]
 	quickUploading         *ui.Signal[bool]
+	quickDecomposing       *ui.Signal[bool]
+	quickTasks             *ui.Signal[[]ai.DecomposedTask]
 	quickError             *ui.Signal[string]
 	quickAreaRef           *ui.TextAreaElement
+
+	// Settings -> AI configuration & Memos model auto-fill state.
+	aiProviderType *ui.Signal[string]
+	aiEndpoint     *ui.Signal[string]
+	aiModel        *ui.Signal[string]
+	aiAPIKey       *ui.Signal[string]
+	aiKeyHint      *ui.Signal[string]
+	aiShowKey      *ui.Signal[bool]
+	aiTesting      *ui.Signal[bool]
+	aiMsg          *ui.Signal[string]
+	aiMsgOK        *ui.Signal[bool]
 
 	// About tab GitHub release updater state.
 	updateChecking   *ui.Signal[bool]
@@ -190,11 +202,9 @@ func newAppModel(store *memos.Store) *appModel {
 		sidebarHidden: ui.NewSignal(cfg.SidebarHidden),
 		sidebarWidth:  ui.NewSignal(float32(cfg.SidebarWidth)),
 		winMaximized:  ui.NewSignal(false),
-		todoTag:       ui.NewSignal(cfg.TodoTag),
-		doneTag:       ui.NewSignal(cfg.DoneTag),
-		closeHideDock: ui.NewSignal(cfg.CloseHideDock),
-		closeHideTray: ui.NewSignal(cfg.CloseHideTray),
-		closeQuitApp:  ui.NewSignal(cfg.CloseQuitApp),
+		todoTag:     ui.NewSignal(cfg.TodoTag),
+		doneTag:     ui.NewSignal(cfg.DoneTag),
+		closeAction: ui.NewSignal(cfg.CloseAction),
 
 		loggedIn:        ui.NewSignal(false),
 		autoLoggingIn:   ui.NewSignal(false),
@@ -255,7 +265,19 @@ func newAppModel(store *memos.Store) *appModel {
 		quickTagInput:          ui.NewSignal(""),
 		quickSaving:            ui.NewSignal(false),
 		quickUploading:         ui.NewSignal(false),
+		quickDecomposing:       ui.NewSignal(false),
+		quickTasks:             ui.NewSignalFunc([]ai.DecomposedTask{}, nil),
 		quickError:             ui.NewSignal(""),
+
+		aiProviderType: ui.NewSignal(cfg.AI.ProviderType),
+		aiEndpoint:     ui.NewSignal(cfg.AI.Endpoint),
+		aiModel:        ui.NewSignal(cfg.AI.Model),
+		aiAPIKey:       ui.NewSignal(cfg.AI.APIKey),
+		aiKeyHint:      ui.NewSignal(""),
+		aiShowKey:      ui.NewSignal(false),
+		aiTesting:      ui.NewSignal(false),
+		aiMsg:          ui.NewSignal(""),
+		aiMsgOK:        ui.NewSignal(false),
 
 		updateChecking:   ui.NewSignal(false),
 		updateInstalling: ui.NewSignal(false),
@@ -392,35 +414,34 @@ func (a *appModel) setLanguage(lang string) {
 	a.persistConfig()
 }
 
-func (a *appModel) setCloseHideDock(v bool) {
-	a.closeHideDock.Set(v)
-	if v {
-		a.closeQuitApp.Set(false)
+func (a *appModel) setCloseAction(action string) {
+	if action != "tray" && action != "dock" && action != "quit" {
+		action = "tray"
 	}
+	if runtime.GOOS != "darwin" && action == "dock" {
+		action = "tray"
+	}
+	a.closeAction.Set(action)
 	a.syncTrayVisibility()
 	a.persistConfig()
 }
 
-func (a *appModel) setCloseHideTray(v bool) {
-	a.closeHideTray.Set(v)
-	if v {
-		a.closeQuitApp.Set(false)
+func (a *appModel) currentAIConfig() memos.AIConfig {
+	return memos.AIConfig{
+		ProviderType: strings.TrimSpace(a.aiProviderType.Peek()),
+		Endpoint:     strings.TrimSpace(a.aiEndpoint.Peek()),
+		Model:        strings.TrimSpace(a.aiModel.Peek()),
+		APIKey:       strings.TrimSpace(a.aiAPIKey.Peek()),
 	}
-	a.syncTrayVisibility()
-	a.persistConfig()
 }
 
-func (a *appModel) setCloseQuitApp(v bool) {
-	if v && (a.closeHideDock.Peek() || a.closeHideTray.Peek()) {
-		return
-	}
-	a.closeQuitApp.Set(v)
-	if v {
-		a.closeHideDock.Set(false)
-		a.closeHideTray.Set(false)
-	}
-	a.syncTrayVisibility()
-	a.persistConfig()
+func (a *appModel) aiIsConfigured() bool {
+	return memos.AIConfig{
+		ProviderType: strings.TrimSpace(a.aiProviderType.Get()),
+		Endpoint:     strings.TrimSpace(a.aiEndpoint.Get()),
+		Model:        strings.TrimSpace(a.aiModel.Get()),
+		APIKey:       strings.TrimSpace(a.aiAPIKey.Get()),
+	}.IsReady()
 }
 
 func (a *appModel) toggleSidebar() {
@@ -461,10 +482,8 @@ func (a *appModel) persistConfig() {
 		TodoTag:              todo,
 		DoneTag:              done,
 		QuickCaptureShortcut: strings.TrimSpace(a.quickShortcut.Peek()),
-		CloseBehaviorSet:     true,
-		CloseHideDock:        a.closeHideDock.Peek(),
-		CloseHideTray:        a.closeHideTray.Peek(),
-		CloseQuitApp:         a.closeQuitApp.Peek(),
+		CloseAction:          a.closeAction.Peek(),
+		AI:                   a.currentAIConfig(),
 	}
 	go func() {
 		_ = a.store.Save(cfg)
@@ -545,6 +564,7 @@ func (a *appModel) onLoginSuccess(urlStr string, u memos.User, prof memos.Instan
 
 	a.refreshAll()
 	a.startSSE()
+	a.loadMemosAISetting(false)
 }
 
 func (a *appModel) signOut() {
@@ -1229,7 +1249,14 @@ func (a *appModel) rebuildTrayMenu() {
 	tr := a.tray
 	ready := a.appReady
 	a.mu.Unlock()
-	if ready && tr != nil {
+	if !ready {
+		return
+	}
+	menu := a.buildTrayMenu()
+	if runtime.GOOS == "darwin" {
+		mygo.App.Dock.SetMenu(menu)
+	}
+	if tr != nil {
 		tr.SetMenu(a.buildTrayMenu())
 	}
 }
@@ -1243,7 +1270,7 @@ func (a *appModel) syncTrayVisibility() {
 		return
 	}
 
-	wantTray := !a.closeQuitApp.Peek() && !a.closeHideTray.Peek()
+	wantTray := a.closeAction.Peek() == "tray"
 	if !wantTray {
 		if existing != nil {
 			existing.Destroy()
@@ -1260,11 +1287,19 @@ func (a *appModel) syncTrayVisibility() {
 		return
 	}
 
+	trayIcon := logoPNG
+	isTemplate := false
+	if runtime.GOOS == "darwin" && len(trayTemplatePNG) > 0 {
+		trayIcon = trayTemplatePNG
+		isTemplate = true
+	}
+
 	tr, err := mygo.NewTray(mygo.TrayOptions{
-		ID:      "caca-tray",
-		Icon:    logoPNG,
-		ToolTip: "Caca",
-		Menu:    a.buildTrayMenu(),
+		ID:             "caca-tray",
+		Icon:           trayIcon,
+		IconIsTemplate: isTemplate,
+		ToolTip:        "Caca",
+		Menu:           a.buildTrayMenu(),
 	})
 	if err != nil {
 		return
@@ -1282,7 +1317,9 @@ func (a *appModel) showMainWindow() {
 	if !ready || w == nil {
 		return
 	}
-	mygo.App.Dock.Show()
+	if runtime.GOOS == "darwin" {
+		mygo.App.Dock.Show()
+	}
 	mygo.App.Focus()
 	w.Show()
 	w.Focus()
@@ -1292,7 +1329,8 @@ func (a *appModel) handleMainWindowClose(e *mygo.CloseEvent) {
 	if e.Quitting {
 		return
 	}
-	if a.closeQuitApp.Peek() {
+	action := a.closeAction.Peek()
+	if action == "quit" {
 		mygo.App.Quit()
 		return
 	}
@@ -1301,20 +1339,127 @@ func (a *appModel) handleMainWindowClose(e *mygo.CloseEvent) {
 	w := a.win
 	a.mu.Unlock()
 	if w != nil {
-		if runtime.GOOS != "darwin" && !a.closeHideDock.Peek() {
-			w.Minimize()
-		} else {
-			w.Hide()
-		}
+		w.Hide()
 	}
 	if runtime.GOOS == "darwin" {
-		if a.closeHideDock.Peek() {
+		if action == "tray" {
 			mygo.App.Dock.Hide()
 		} else {
 			mygo.App.Dock.Show()
 		}
 	}
 	a.syncTrayVisibility()
+}
+
+// loadMemosAISetting queries GET /api/instance/settings/AI and prefills the latest configured model & endpoint.
+func (a *appModel) loadMemosAISetting(force bool) {
+	if !a.loggedIn.Peek() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		setting, err := a.client.GetInstanceAISetting(ctx)
+		a.post(func() {
+			if err != nil {
+				if force {
+					a.aiMsgOK.Set(false)
+					a.aiMsg.Set(err.Error())
+				}
+				return
+			}
+			var chosen *memos.AIProvider
+			model := strings.TrimSpace(setting.TextGeneration.Model)
+			if len(setting.Providers) > 0 {
+				// Prefer the provider bound to textGeneration; otherwise pick the latest added provider.
+				if pid := strings.TrimSpace(setting.TextGeneration.ProviderID); pid != "" {
+					for i := range setting.Providers {
+						if setting.Providers[i].ID == pid {
+							chosen = &setting.Providers[i]
+							break
+						}
+					}
+				}
+				if chosen == nil {
+					chosen = &setting.Providers[len(setting.Providers)-1]
+				}
+			}
+			if chosen == nil && model == "" {
+				if force {
+					a.aiMsgOK.Set(false)
+					a.aiMsg.Set(a.trPeek("ai.noMemosModel"))
+				}
+				return
+			}
+
+			endpoint := ""
+			pType := ""
+			hint := ""
+			if chosen != nil {
+				pType = chosen.Type
+				endpoint = strings.TrimSpace(chosen.Endpoint)
+				if endpoint == "" {
+					endpoint = memos.DefaultAIEndpoint(chosen.Type)
+				}
+				hint = strings.TrimSpace(chosen.APIKeyHint)
+			}
+			if hint != "" {
+				a.aiKeyHint.Set(hint)
+			}
+
+			changed := false
+			if force || strings.TrimSpace(a.aiProviderType.Peek()) == "" {
+				if pType != "" {
+					a.aiProviderType.Set(pType)
+					changed = true
+				}
+			}
+			if force || strings.TrimSpace(a.aiEndpoint.Peek()) == "" {
+				if endpoint != "" {
+					a.aiEndpoint.Set(endpoint)
+					changed = true
+				}
+			}
+			if force || strings.TrimSpace(a.aiModel.Peek()) == "" {
+				if model != "" {
+					a.aiModel.Set(model)
+					changed = true
+				}
+			}
+			if changed {
+				a.persistConfig()
+			}
+			if force {
+				a.aiMsgOK.Set(true)
+				a.aiMsg.Set(a.trPeek("ai.loadedMemos"))
+			}
+		})
+	}()
+}
+
+func (a *appModel) testAIConnection() {
+	if a.aiTesting.Peek() {
+		return
+	}
+	a.persistConfig()
+	cfg := a.currentAIConfig()
+	a.aiTesting.Set(true)
+	a.aiMsg.Set("")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := ai.TestConnection(ctx, cfg)
+		a.post(func() {
+			a.aiTesting.Set(false)
+			if err != nil {
+				a.aiMsgOK.Set(false)
+				a.aiMsg.Set(err.Error())
+				return
+			}
+			a.aiMsgOK.Set(true)
+			a.aiMsg.Set(a.trPeek("ai.testOK"))
+		})
+	}()
 }
 
 // pauseGlobalShortcut temporarily unregisters the OS hotkey while the user is recording a new one.

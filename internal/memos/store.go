@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 )
 
@@ -27,26 +28,25 @@ func (s *Store) Load() Config {
 	defer s.mu.Unlock()
 
 	cfg := Config{
-		ServerURL:     "",
-		Theme:         "system",
-		Accent:        "pine",
-		Language:      "zh-CN",
-		SidebarWidth:  224,
-		TodoTag:       "todo",
-		DoneTag:       "done",
-		CloseHideDock: true,
-		CloseHideTray: false,
-		CloseQuitApp:  false,
+		ServerURL:    "",
+		Theme:        "system",
+		Accent:       "pine",
+		Language:     "zh-CN",
+		SidebarWidth: 224,
+		TodoTag:      "todo",
+		DoneTag:      "done",
+		CloseAction:  "tray",
 	}
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		return cfg
 	}
 	_ = json.Unmarshal(data, &cfg)
-	if !cfg.CloseBehaviorSet {
-		cfg.CloseHideDock = true
-		cfg.CloseHideTray = false
-		cfg.CloseQuitApp = false
+	if cfg.CloseAction != "tray" && cfg.CloseAction != "dock" && cfg.CloseAction != "quit" {
+		cfg.CloseAction = "tray"
+	}
+	if runtime.GOOS != "darwin" && cfg.CloseAction == "dock" {
+		cfg.CloseAction = "tray"
 	}
 	if cfg.Theme == "" {
 		cfg.Theme = "system"
