@@ -483,3 +483,86 @@ func TestArcMDEditorIntegration(t *testing.T) {
 		t.Fatal("expected arcEditor cleared on closeEditor")
 	}
 }
+
+func TestCompactTodoDoneListView(t *testing.T) {
+	// 1. Unit test title/body/tag splitting.
+	title, body, extra := splitMemoTitleAndBody(memos.Memo{
+		Content: "# 发布新版本\n- 检查 macOS DMG\n- 打包 Windows ZIP\n#todo #工作",
+	}, "todo", "done")
+	if title != "发布新版本" {
+		t.Fatalf("expected title '发布新版本', got %q", title)
+	}
+	if !strings.Contains(body, "检查 macOS DMG") || !strings.Contains(body, "打包 Windows ZIP") {
+		t.Fatalf("expected compact body lines, got %q", body)
+	}
+	if strings.Contains(body, "#todo") {
+		t.Fatalf("expected status tag stripped from body, got %q", body)
+	}
+	if len(extra) != 1 || extra[0] != "工作" {
+		t.Fatalf("expected extra tag ['工作'], got %v", extra)
+	}
+
+	singleTitle, singleBody, singleExtra := splitMemoTitleAndBody(memos.Memo{
+		Content: "买鸟粮 #todo",
+	}, "todo", "done")
+	if singleTitle != "买鸟粮" || singleBody != "" || len(singleExtra) != 0 {
+		t.Fatalf("unexpected single-line split: title=%q body=%q extra=%v", singleTitle, singleBody, singleExtra)
+	}
+
+	// 2. Render #todo and #done compact list views in ui.NewTester.
+	store, err := memos.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newAppModel(store)
+	app.loggedIn.Set(true)
+	app.currentUser.Set(memos.User{Name: "users/1", Username: "tester", DisplayName: "Tester"})
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	app.memosList.Set([]memos.Memo{
+		{
+			Name:       "memos/t1",
+			Content:    "# 写周报\n整理本周进度并同步给团队\n#todo",
+			Tags:       []string{"todo"},
+			CreateTime: nowStr,
+		},
+		{
+			Name:       "memos/t2",
+			Content:    "买鸟粮 #todo",
+			Tags:       []string{"todo"},
+			CreateTime: nowStr,
+		},
+	})
+	app.activeNav.Set(navTag)
+	app.activeTag.Set("todo")
+
+	tt := ui.NewTester(app.view, 1120, 740)
+	defer tt.Close()
+	tt.Frame()
+
+	if !app.isCompactStatusTagView() {
+		t.Fatal("expected #todo tag view to use compact status list")
+	}
+	if _, ok := tt.Find("写周报"); !ok {
+		t.Fatal("expected compact row title '写周报'")
+	}
+	if _, ok := tt.Find("整理本周进度并同步给团队"); !ok {
+		t.Fatal("expected compact row body below title")
+	}
+	if _, ok := tt.Find("买鸟粮"); !ok {
+		t.Fatal("expected single-line todo title '买鸟粮'")
+	}
+
+	// Switch to #done tag — still uses compact list.
+	app.activeTag.Set("done")
+	tt.Frame()
+	if !app.isCompactStatusTagView() {
+		t.Fatal("expected #done tag view to use compact status list")
+	}
+
+	// Switch to normal tag — switches back to full card view.
+	app.activeTag.Set("日记")
+	tt.Frame()
+	if app.isCompactStatusTagView() {
+		t.Fatal("expected normal tag view NOT to use compact status list")
+	}
+}
