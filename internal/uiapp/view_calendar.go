@@ -78,6 +78,7 @@ func (a *appModel) splitCalendarPageView() {
 					s.FontSize(12),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(colFlatFace), s.TextColor(colText)),
+					stCalFade,
 				).Label(a.trFn("cal.today")).OnClick(a.jumpCalendarToday).Children(func() {
 					ui.Text(a.trFn("cal.today"))
 				})
@@ -148,6 +149,7 @@ func (a *appModel) calendarDayCell(cell calCell) {
 		s.Justify(s.Center),
 		s.Cursor(s.CursorPointer),
 		s.BorderWidth(1),
+		stCalFade,
 		s.Dynamic(func() s.Attr {
 			if selected.Get() {
 				return s.Of(
@@ -212,6 +214,7 @@ func (a *appModel) calendarDayCell(cell calCell) {
 				ui.Box().Style(
 					s.Size(4, 4),
 					s.Radius(2),
+					stCalFade,
 					s.Dynamic(func() s.Attr {
 						if countMemo.Get() <= 0 {
 							return s.Background(colTransparent)
@@ -305,6 +308,7 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 		s.Padding(6),
 		s.Gap(4),
 		s.Overflow(s.Clip),
+		stCalFade,
 		s.Dynamic(func() s.Attr {
 			if !cell.InMonth {
 				return s.Opacity(0.45)
@@ -334,6 +338,7 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 				s.Align(s.Center),
 				s.Justify(s.Center),
 				s.Cursor(s.CursorPointer),
+				stCalFade,
 				s.Dynamic(func() s.Attr {
 					if cell.IsToday {
 						return s.Of(s.Background(a.accentColor()), s.TextColor(a.accentFG()))
@@ -391,6 +396,7 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 						s.Align(s.Center),
 						s.Gap(3),
 						s.Cursor(s.CursorPointer),
+						stCalFade,
 						s.Dynamic(func() s.Attr {
 							if m.Pinned {
 								return s.Of(s.Background(a.accentSoft()), s.Hover(s.Background(colFlatHover)))
@@ -430,6 +436,7 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 								s.Opacity(0),
 								s.GroupHover(s.Opacity(1)),
 								s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
+								stCalFade,
 							).
 								Label(a.trFn("memo.delete")).
 								Tooltip(a.trFn("memo.delete")).

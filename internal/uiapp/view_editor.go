@@ -1253,6 +1253,7 @@ func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, alig
 				s.FontSize(11.5),
 				s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(colFlatFace), s.TextColor(colText)),
+				stCalFade,
 			).Label(a.trFn("cal.today")).OnClick(func() {
 				t := time.Now()
 				pickerYear.Set(t.Year())
@@ -1307,6 +1308,7 @@ func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, alig
 								s.Justify(s.Center),
 								s.Cursor(s.CursorPointer),
 								s.BorderWidth(1),
+								stCalFade,
 								s.Dynamic(func() s.Attr {
 									if selected.Get() {
 										return s.Of(
