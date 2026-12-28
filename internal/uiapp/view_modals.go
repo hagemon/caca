@@ -938,7 +938,7 @@ func (a *appModel) settingsAboutTab() {
 						return a.trf("about.foundUpdate", a.updateResult.Get().LatestVersion)
 					}).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(a.accentColor))
 
-					ui.ButtonBase().Style(a.primaryBtnStyle(), s.Padding(0, 14, 0, 10)).
+					ui.ButtonBase().Style(a.primaryBtnStyle(), s.MinWidth(148), s.Padding(0, 14, 0, 12)).
 						Disabled(a.updateInstalling).
 						Label(a.trFn("about.updateNow")).
 						OnClick(a.installUpdateAndRestart).
@@ -948,18 +948,34 @@ func (a *appModel) settingsAboutTab() {
 								func() { a.pixelSpinnerOnPrimary(3) },
 								func() { ui.Icon(icDownload).Style(s.Size(13.5, 13.5), s.TextColor(a.accentFG)) },
 							)
-							ui.Text(func() string {
-								if a.updateInstalling.Get() {
-									if pct := a.updateProgress.Get(); pct != "" {
-										return a.trf("about.updatingPct", pct)
-									}
-									return a.tr("about.updating")
-								}
-								if a.updateResult.Get().DownloadURL == "" {
-									return a.tr("about.openRelease")
-								}
-								return a.tr("about.updateNow")
-							})
+							ui.Show(
+								func() bool { return a.updateInstalling.Get() && a.updateProgress.Get() != "" },
+								func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+										ui.Text(func() string {
+											return strings.TrimSpace(strings.ReplaceAll(a.tr("about.updatingPct"), "%s", ""))
+										}).Style(s.SingleLine(true))
+										ui.Box().Style(s.Width(36), s.Justify(s.End), s.Align(s.Center), s.Shrink(0)).Children(func() {
+											ui.Text(a.updateProgress).Style(
+												s.Font(colMonoFont),
+												s.FontSize(12),
+												s.SingleLine(true),
+											)
+										})
+									})
+								},
+								func() {
+									ui.Text(func() string {
+										if a.updateInstalling.Get() {
+											return a.tr("about.updating")
+										}
+										if a.updateResult.Get().DownloadURL == "" {
+											return a.tr("about.openRelease")
+										}
+										return a.tr("about.updateNow")
+									}).Style(s.SingleLine(true))
+								},
+							)
 						})
 				},
 				func() {
