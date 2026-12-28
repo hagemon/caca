@@ -27,7 +27,7 @@ func (s *Store) Load() Config {
 	defer s.mu.Unlock()
 
 	cfg := Config{
-		ServerURL:     "https://memos.hagemon.org",
+		ServerURL:     "",
 		Theme:         "system",
 		Accent:        "pine",
 		Language:      "zh-CN",
@@ -37,10 +37,6 @@ func (s *Store) Load() Config {
 		CloseHideDock: true,
 		CloseHideTray: false,
 		CloseQuitApp:  false,
-		Backup: S3BackupConfig{
-			Region: "auto",
-			Prefix: "caca-backups",
-		},
 	}
 	data, err := os.ReadFile(s.path)
 	if err != nil {
@@ -69,12 +65,6 @@ func (s *Store) Load() Config {
 	}
 	if cfg.DoneTag == "" {
 		cfg.DoneTag = "done"
-	}
-	if cfg.Backup.Region == "" {
-		cfg.Backup.Region = "auto"
-	}
-	if cfg.Backup.Prefix == "" {
-		cfg.Backup.Prefix = "caca-backups"
 	}
 	return cfg
 }

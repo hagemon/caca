@@ -60,6 +60,9 @@ func (a *appModel) openQuickCaptureWindow() {
 	}
 
 	a.quickError.Set("")
+	if strings.TrimSpace(a.quickContent.Peek()) == "" {
+		a.quickDate.Set(time.Now().Format("2006-01-02"))
+	}
 
 	a.mu.Lock()
 	existing := a.quickWin
@@ -196,6 +199,7 @@ func (a *appModel) submitQuickCapture() {
 	if vis == "" {
 		vis = "PRIVATE"
 	}
+	chosenDate := strings.TrimSpace(a.quickDate.Peek())
 
 	a.quickSaving.Set(true)
 	a.quickError.Set("")
@@ -204,11 +208,20 @@ func (a *appModel) submitQuickCapture() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		created, err := a.client.CreateMemo(ctx, memos.Memo{
+		payload := memos.Memo{
 			Content:    content,
 			Visibility: vis,
 			State:      "NORMAL",
-		})
+		}
+		if chosenDate != "" && chosenDate != time.Now().Format("2006-01-02") {
+			if d, parseErr := time.ParseInLocation("2006-01-02", chosenDate, time.Local); parseErr == nil {
+				now := time.Now()
+				ts := time.Date(d.Year(), d.Month(), d.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.Local)
+				payload.CreateTime = ts.UTC().Format(time.RFC3339)
+			}
+		}
+
+		created, err := a.client.CreateMemo(ctx, payload)
 		if err == nil && len(atts) > 0 {
 			err = a.client.SetMemoAttachments(ctx, created.Name, atts)
 		}
@@ -220,17 +233,16 @@ func (a *appModel) submitQuickCapture() {
 				return
 			}
 			a.quickContent.Set("")
+			a.quickDate.Set(time.Now().Format("2006-01-02"))
 			a.quickAttachments.Set([]memos.Attachment{})
 			a.quickTagInput.Set("")
 			a.quickError.Set("")
 			a.closeQuickCaptureWindow()
 		})
 		if err == nil {
-			createdName := created.Name
 			a.post(func() {
 				a.refreshAll()
 				a.toast(a.trPeek("editor.published"))
-				a.cloudSyncMemoAsync(createdName)
 			})
 		}
 	}()
@@ -257,32 +269,35 @@ func (a *appModel) quickCaptureView() {
 		s.Background(colCard),
 		s.Overflow(s.Clip),
 	).Children(func() {
-		// 1. Compact 36px draggable top bar.
+		// 1. Compact 36px draggable top bar with date picker.
 		ui.Row().DragWindow().Style(
 			s.Width(s.Fill),
 			s.Height(36),
 			s.Shrink(0),
 			s.Align(s.Center),
+			s.Gap(8),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(colBorder),
 			s.Dynamic(func() s.Attr {
 				if runtime.GOOS == "darwin" {
-					return s.Padding(0, 12, 0, 76)
+					return s.Padding(0, 12, 0, 74)
 				}
 				return s.Padding(0, 6, 0, 12)
 			}),
 		).Children(func() {
 			if runtime.GOOS == "darwin" {
-				// macOS: traffic lights on the LEFT, dot-matrix Caca icon on the FAR RIGHT.
+				// macOS: traffic lights on LEFT, compact date picker next to them, dot-matrix Caca icon on FAR RIGHT.
+				a.datePickerView(a.quickDate, true, s.Start)
 				ui.Spacer()
 				if bmp := getLogoBitmap(); bmp != nil {
 					ui.Image(bmp).Style(s.Size(20, 20), s.Radius(5), s.Shrink(0))
 				}
 			} else {
-				// Windows: dot-matrix Caca icon on the FAR LEFT, close button on the FAR RIGHT.
+				// Windows: dot-matrix Caca icon on FAR LEFT, compact date picker next to it, close button on FAR RIGHT.
 				if bmp := getLogoBitmap(); bmp != nil {
 					ui.Image(bmp).Style(s.Size(20, 20), s.Radius(5), s.Shrink(0))
 				}
+				a.datePickerView(a.quickDate, true, s.Start)
 				ui.Spacer()
 				ui.ButtonBase().Style(
 					s.Size(26, 24),

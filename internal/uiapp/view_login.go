@@ -56,7 +56,7 @@ func (a *appModel) loginView() {
 				tableCard(func() {
 					formRow(a.trFn("login.url"), false, func(setFocus func(bool)) {
 						in := ui.TextInputBase(a.loginURL).
-							Placeholder("https://memos.hagemon.org").
+							Placeholder("https://memos.example.com").
 							OnSubmit(a.submitLogin)
 						in.Style(stBorderlessInput, s.Font(colMonoFont), s.FontSize(12.5)).AutoFocus().OnFocus(setFocus)
 					})

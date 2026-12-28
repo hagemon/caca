@@ -23,7 +23,10 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// 1. Login screen renders cleanly.
+	// 1. Login screen renders cleanly with NO pre-filled personal server URL!
+	if app.loginURL.Peek() != "" {
+		t.Fatalf("expected empty default loginURL on first launch, got %q", app.loginURL.Peek())
+	}
 	if _, ok := tt.Find("登录"); !ok {
 		t.Fatal("expected Login button on initial screen")
 	}
@@ -42,7 +45,7 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		Tags:       []string{"鹦鹉"},
 	}
 	app.loggedIn.Set(true)
-	app.serverURL.Set("https://memos.hagemon.org")
+	app.serverURL.Set("https://memos.example.com")
 	app.currentUser.Set(memos.User{Name: "users/hagemon", Username: "hagemon"})
 	app.calCounts.Set(map[string]int{todayKey: 1})
 	app.monthByDay.Set(map[string][]memos.Memo{todayKey: {sampleMemo}})
@@ -130,8 +133,8 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if _, ok := tt.Find("点击设置快捷键"); !ok {
 		t.Fatal("expected '点击设置快捷键' default label in General settings tab")
 	}
-	if _, ok := tt.Find("云端"); !ok {
-		t.Fatal("expected '云端' tab in Settings sidebar")
+	if _, ok := tt.Find("云端"); ok {
+		t.Fatal("expected S3 cloud/backup tab to be removed from Settings sidebar")
 	}
 
 	// 5a. Close window behavior defaults & checkbox mutual exclusion logic.
@@ -188,23 +191,6 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	}
 	app.setLanguage("zh-CN")
 
-	app.settingsTab.Set("backup")
-	tt.Frame()
-	if _, ok := tt.Find("S3兼容服务"); !ok {
-		t.Fatal("expected 'S3兼容服务' subtitle in Cloud settings tab")
-	}
-	if _, ok := tt.Find("立即同步"); !ok {
-		t.Fatal("expected Sync now button in Cloud settings tab")
-	}
-	// Verify primary button spinner renders cleanly during syncing.
-	app.s3Syncing.Set(true)
-	tt.Frame()
-	if _, ok := tt.Find("同步中..."); !ok {
-		t.Fatal("expected syncing label when s3Syncing is true")
-	}
-	app.s3Syncing.Set(false)
-	tt.Frame()
-
 	app.settingsTab.Set("about")
 	tt.Frame()
 	if _, ok := tt.Find("v" + appVersion); !ok {
@@ -226,12 +212,16 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatalf("expected quickShortcut 'Cmd+Shift+M', got %q", app.quickShortcut.Peek())
 	}
 
-	// 5c. Quick Capture mini window view renders cleanly.
+	// 5c. Quick Capture mini window view renders cleanly with date picker.
+	app.quickDate.Set("2026-12-25")
 	qtt := ui.NewTester(app.quickCaptureView, 460, 276)
 	defer qtt.Close()
 	qtt.Frame()
 	if _, ok := qtt.Find("发布"); !ok {
 		t.Fatal("expected Publish button in quick capture window")
+	}
+	if _, ok := qtt.Find("2026-12-25"); !ok {
+		t.Fatal("expected date picker showing selected date in quick capture window")
 	}
 
 	// 5d. Editor top-right Date Picker & Todo/Done toggles (default OFF for new note).

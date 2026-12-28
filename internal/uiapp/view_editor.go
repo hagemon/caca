@@ -476,9 +476,6 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 				a.editorOrigTime = savedTime
 			}
 			a.refreshAll()
-			if savedName != "" {
-				a.cloudSyncMemoAsync(savedName)
-			}
 			if closeAfter {
 				a.editorOpen.Set(false)
 				a.editorSavedMsg.Set("")
@@ -995,13 +992,17 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 }
 
 func (a *appModel) editorDatePickerView() {
+	a.datePickerView(a.editorDate, false, s.End)
+}
+
+func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, align s.Alignment) {
 	pickerOpen := ui.NewSignal(false)
 	now := time.Now()
 	pickerYear := ui.NewSignal(now.Year())
 	pickerMonth := ui.NewSignal(int(now.Month()))
 
 	syncPickerMonth := func() {
-		if d, err := time.ParseInLocation("2006-01-02", a.editorDate.Peek(), time.Local); err == nil {
+		if d, err := time.ParseInLocation("2006-01-02", dateSig.Peek(), time.Local); err == nil {
 			pickerYear.Set(d.Year())
 			pickerMonth.Set(int(d.Month()))
 		} else {
@@ -1011,10 +1012,17 @@ func (a *appModel) editorDatePickerView() {
 		}
 	}
 
+	btnH := float32(28)
+	fontSz := float32(11.5)
+	if compact {
+		btnH = 24
+		fontSz = 11
+	}
+
 	anchor := ui.ButtonBase().Style(
-		s.Height(28),
-		s.Padding(0, 9, 0, 7),
-		s.Radius(7),
+		s.Height(s.Px(btnH)),
+		s.Padding(0, 8, 0, 7),
+		s.Radius(6),
 		s.Align(s.Center),
 		s.Gap(5),
 		s.Cursor(s.CursorPointer),
@@ -1036,25 +1044,34 @@ func (a *appModel) editorDatePickerView() {
 			pickerOpen.Set(next)
 		}).
 		Children(func() {
-			ui.Icon(icCalendar).Style(s.Size(13, 13))
+			ui.Icon(icCalendar).Style(s.Size(12.5, 12.5))
 			ui.Text(func() string {
-				if d := strings.TrimSpace(a.editorDate.Get()); d != "" {
+				if d := strings.TrimSpace(dateSig.Get()); d != "" {
 					return d
 				}
 				return time.Now().Format("2006-01-02")
-			}).Style(s.Font(colMonoFont), s.FontSize(11.5), s.SingleLine(true))
+			}).Style(s.Font(colMonoFont), s.FontSize(fontSz), s.SingleLine(true))
 		})
+
+	panelW := float32(246)
+	panelPad := float32(12)
+	cellH := float32(28)
+	if compact {
+		panelW = 228
+		panelPad = 10
+		cellH = 24
+	}
 
 	ui.PopoverBase(anchor, pickerOpen, func(panel ui.Element) {
 		panel.Style(
-			s.Width(246),
-			s.Padding(12),
+			s.Width(s.Px(panelW)),
+			s.Padding(panelPad),
 			s.Radius(12),
 			s.Background(colCard),
 			s.BorderWidth(1),
 			s.BorderColor(colBorder),
 			s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: colModalShadow}),
-			s.Gap(8),
+			s.Gap(6),
 		)
 
 		// Header: YYYY 年 M 月 + Today + < >
@@ -1078,7 +1095,7 @@ func (a *appModel) editorDatePickerView() {
 				t := time.Now()
 				pickerYear.Set(t.Year())
 				pickerMonth.Set(int(t.Month()))
-				a.editorDate.Set(t.Format("2006-01-02"))
+				dateSig.Set(t.Format("2006-01-02"))
 				pickerOpen.Set(false)
 			}).Children(func() {
 				ui.Text(a.trFn("cal.today"))
@@ -1102,7 +1119,7 @@ func (a *appModel) editorDatePickerView() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				for _, wd := range wds {
 					w := wd
-					ui.Box().Style(s.Grow(1), s.Basis(0), s.Height(20), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Basis(0), s.Height(18), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Text(w).Style(s.FontSize(11), s.TextColor(colTextFaint))
 					})
 				}
@@ -1118,11 +1135,11 @@ func (a *appModel) editorDatePickerView() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						for c := 0; c < 7; c++ {
 							cell := cells[rowIdx*7+c]
-							selected := ui.NewMemo(func() bool { return a.editorDate.Get() == cell.Key })
+							selected := ui.NewMemo(func() bool { return dateSig.Get() == cell.Key })
 							ui.ButtonBase().Style(
 								s.Grow(1),
 								s.Basis(0),
-								s.Height(28),
+								s.Height(s.Px(cellH)),
 								s.Radius(6),
 								s.Align(s.Center),
 								s.Justify(s.Center),
@@ -1152,7 +1169,7 @@ func (a *appModel) editorDatePickerView() {
 									)
 								}),
 							).Label(cell.Key).OnClick(func() {
-								a.editorDate.Set(cell.Key)
+								dateSig.Set(cell.Key)
 								pickerOpen.Set(false)
 							}).Children(func() {
 								ui.Text(fmt.Sprintf("%d", cell.Day)).Style(
@@ -1170,7 +1187,7 @@ func (a *appModel) editorDatePickerView() {
 				}
 			})
 		})
-	}, ui.Placement{Align: s.End, Offset: 4})
+	}, ui.Placement{Align: align, Offset: 4})
 }
 
 func publishShortcutTooltip() string {

@@ -6,50 +6,25 @@ import (
 	"time"
 )
 
-// S3BackupConfig stores S3-compatible object-level cloud sync settings and ID mappings.
-type S3BackupConfig struct {
-	Endpoint        string            `json:"endpoint"`
-	Region          string            `json:"region"`
-	Bucket          string            `json:"bucket"`
-	Prefix          string            `json:"prefix"`
-	AccessKeyID     string            `json:"accessKeyId"`
-	SecretAccessKey string            `json:"secretAccessKey"`
-	LastSyncTime    string            `json:"lastSyncTime,omitempty"`
-	LastSyncSummary string            `json:"lastSyncSummary,omitempty"`
-	SyncedMemos     map[string]string `json:"syncedMemos,omitempty"` // syncId -> updateTime from last sync
-	MemoSyncMap     map[string]string `json:"memoSyncMap,omitempty"` // localMemoName -> syncId
-	ViewSyncMap     map[string]string `json:"viewSyncMap,omitempty"` // localViewName -> syncId
-	SyncedViews     map[string]bool   `json:"syncedViews,omitempty"` // syncId -> true
-}
-
-// IsConfigured reports whether minimum S3 endpoint credentials are present for cloud sync.
-func (c S3BackupConfig) IsConfigured() bool {
-	return strings.TrimSpace(c.Endpoint) != "" &&
-		strings.TrimSpace(c.Bucket) != "" &&
-		strings.TrimSpace(c.AccessKeyID) != "" &&
-		strings.TrimSpace(c.SecretAccessKey) != ""
-}
-
 // Config persists local desktop client settings and credentials.
 type Config struct {
-	ServerURL        string         `json:"serverUrl"`
-	AccessToken      string         `json:"accessToken"`
-	Username         string         `json:"username"`
-	Password         string         `json:"password,omitempty"`
-	Theme            string         `json:"theme"`    // system | dark | light
-	Accent           string         `json:"accent"`   // pine | sunbeam | cobalt | iris | vermilion
-	Language         string         `json:"language"` // zh-CN | zh-TW | en
-	SidebarHidden    bool           `json:"sidebarHidden"`
-	SidebarWidth     int            `json:"sidebarWidth"`
-	CalendarExpanded     bool           `json:"calendarExpanded"`
-	TodoTag              string         `json:"todoTag"`
-	DoneTag              string         `json:"doneTag"`
-	QuickCaptureShortcut string         `json:"quickCaptureShortcut,omitempty"`
-	CloseBehaviorSet     bool           `json:"closeBehaviorSet,omitempty"`
-	CloseHideDock        bool           `json:"closeHideDock"`
-	CloseHideTray        bool           `json:"closeHideTray"`
-	CloseQuitApp         bool           `json:"closeQuitApp"`
-	Backup               S3BackupConfig `json:"backup"`
+	ServerURL            string `json:"serverUrl"`
+	AccessToken          string `json:"accessToken"`
+	Username             string `json:"username"`
+	Password             string `json:"password,omitempty"`
+	Theme                string `json:"theme"`    // system | dark | light
+	Accent               string `json:"accent"`   // pine | sunbeam | cobalt | iris | vermilion
+	Language             string `json:"language"` // zh-CN | zh-TW | en
+	SidebarHidden        bool   `json:"sidebarHidden"`
+	SidebarWidth         int    `json:"sidebarWidth"`
+	CalendarExpanded     bool   `json:"calendarExpanded"`
+	TodoTag              string `json:"todoTag"`
+	DoneTag              string `json:"doneTag"`
+	QuickCaptureShortcut string `json:"quickCaptureShortcut,omitempty"`
+	CloseBehaviorSet     bool   `json:"closeBehaviorSet,omitempty"`
+	CloseHideDock        bool   `json:"closeHideDock"`
+	CloseHideTray        bool   `json:"closeHideTray"`
+	CloseQuitApp         bool   `json:"closeQuitApp"`
 }
 
 // InstanceProfile matches GET /api/instance/profile.

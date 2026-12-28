@@ -56,7 +56,7 @@ func NewClient(baseURL, token string) *Client {
 	}
 }
 
-// NormalizeServerURL cleans user input like "memos.hagemon.org/" into "https://memos.hagemon.org".
+// NormalizeServerURL cleans user input like "memos.example.com/" into "https://memos.example.com".
 func NormalizeServerURL(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
