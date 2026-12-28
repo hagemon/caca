@@ -100,13 +100,14 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if delBox, ok := tt.Find("删除"); ok {
 		tt.ClickCount(ui.Point{X: delBox.X + delBox.W/2, Y: delBox.Y + delBox.H/2}, 1)
 		tt.Frame()
-		if !app.confirmOpen.Peek() {
-			t.Fatal("expected clicking calendar memo delete icon to open confirmation dialog")
+		if app.confirmOpen.Peek() {
+			t.Fatal("expected inline confirm pill rather than modal dialog on first click")
 		}
-		app.confirmOpen.Set(false)
-		tt.Frame()
+		if _, ok := tt.Find("确认"); !ok {
+			t.Fatal("expected calendar memo delete button to turn into inline '确认' pill")
+		}
 	} else {
-		t.Fatal("expected hover delete icon button on calendar memo pill")
+		t.Fatal("expected hover close/delete icon button on calendar memo pill")
 	}
 	app.openEditMemoEditor(sampleMemo)
 	tt.Frame()
@@ -576,5 +577,92 @@ func TestCompactTodoDoneListView(t *testing.T) {
 	doneSorted := sortCompactStatusMemos([]memos.Memo{early, late}, true)
 	if doneSorted[0].Name != "memos/late" || doneSorted[1].Name != "memos/early" {
 		t.Fatalf("expected #done sorted latest->earliest, got %v, %v", doneSorted[0].Name, doneSorted[1].Name)
+	}
+}
+
+func TestCardActionsCopyAndInlineDelete(t *testing.T) {
+	deletedName := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/memos/") {
+			deletedName = strings.TrimPrefix(r.URL.Path, "/api/")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"memos":[]}`))
+	}))
+	defer srv.Close()
+
+	store, err := memos.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newAppModel(store)
+	app.client = memos.NewClient(srv.URL, "tok")
+	app.loggedIn.Set(true)
+	app.currentUser.Set(memos.User{Name: "users/1", Username: "tester", DisplayName: "Tester"})
+	app.activeNav.Set(navTimeline)
+	app.memosList.Set([]memos.Memo{
+		{
+			Name:       "memos/card-1",
+			Content:    "测试卡片内容 #demo",
+			Tags:       []string{"demo"},
+			Reactions:  []memos.Reaction{{Name: "reactions/1", ReactionType: "👍", Creator: "users/1"}},
+			CreateTime: time.Now().UTC().Format(time.RFC3339),
+		},
+	})
+
+	tt := ui.NewTester(app.view, 1120, 740)
+	defer tt.Close()
+	tt.Frame()
+
+	// Emoji reaction button & reaction pills are completely removed, and '...' More button is removed.
+	if _, ok := tt.Find("添加表情"); ok {
+		t.Fatal("expected Add reaction button removed from memo card")
+	}
+	if _, ok := tt.Find("👍"); ok {
+		t.Fatal("expected emoji reaction pills removed from memo card footer")
+	}
+
+	// Copy, Pin, Edit, Todo, Done, Delete are all directly available on the card header.
+	for _, want := range []string{"待办", "已完成", "复制 Markdown", "置顶", "编辑", "删除"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("expected card header action %q", want)
+		}
+	}
+
+	// Clicking Copy triggers in-place checkmark feedback.
+	copyBox, _ := tt.Find("复制 Markdown")
+	tt.ClickCount(ui.Point{X: copyBox.X + copyBox.W/2, Y: copyBox.Y + copyBox.H/2}, 1)
+	tt.Frame()
+	if _, ok := tt.Find("已复制 Markdown"); !ok {
+		t.Fatal("expected Copy button to switch to copied checkmark state")
+	}
+
+	// Two-click inline Delete -> Confirm deletes immediately without modal and without opening editor.
+	delBox, _ := tt.Find("删除")
+	tt.ClickCount(ui.Point{X: delBox.X + delBox.W/2, Y: delBox.Y + delBox.H/2}, 1)
+	tt.Frame()
+	if app.confirmOpen.Peek() {
+		t.Fatal("expected no modal dialog on inline delete")
+	}
+	confBox, ok := tt.Find("确认")
+	if !ok {
+		t.Fatal("expected Delete button to expand into '确认' pill")
+	}
+	if confBox.W <= delBox.W {
+		t.Fatalf("expected '确认' pill wider than icon button (before=%.1f after=%.1f)", delBox.W, confBox.W)
+	}
+	tt.ClickCount(ui.Point{X: confBox.X + confBox.W/2, Y: confBox.Y + confBox.H/2}, 1)
+	deadline := time.Now().Add(2 * time.Second)
+	for deletedName == "" && time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(15 * time.Millisecond)
+	}
+	if deletedName != "memos/card-1" {
+		t.Fatalf("expected memos/card-1 deleted via inline confirm, got %q", deletedName)
+	}
+	if app.editorOpen.Peek() {
+		t.Fatal("expected rapid two-click inline delete NOT to open editor")
 	}
 }

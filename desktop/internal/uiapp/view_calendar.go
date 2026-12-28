@@ -389,6 +389,12 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 				for i := 0; i < limit; i++ {
 					m := list[i]
 					title := memoPreviewLine(m)
+					confirmDel := ui.NewSignal(false)
+					var pillDelClickedAt time.Time
+					markPillDel := func() {
+						pillDelClickedAt = time.Now()
+						pillDblClickedAt = pillDelClickedAt
+					}
 					ui.Row().Group().Style(
 						s.Width(s.Fill),
 						s.Padding(2, 3, 2, 6),
@@ -405,8 +411,16 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 						}),
 					).
 						Tooltip(title).
+						OnHover(func(inside bool) {
+							if !inside && confirmDel.Peek() {
+								confirmDel.Set(false)
+							}
+						}).
 						OnPointer(func(ev ui.PointerEvent) {
 							if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+								if time.Since(pillDelClickedAt) < 350*time.Millisecond {
+									return
+								}
 								pillDblClickedAt = time.Now()
 								a.openEditMemoEditor(m)
 							}
@@ -425,28 +439,10 @@ func (a *appModel) fullCalendarCell(cell calCell) {
 									return s.FontWeight(s.Regular)
 								}),
 							)
-							ui.ButtonBase().Style(
-								s.Size(18, 18),
-								s.Radius(4),
-								s.Shrink(0),
-								s.Align(s.Center),
-								s.Justify(s.Center),
-								s.TextColor(colTextFaint),
-								s.Cursor(s.CursorPointer),
-								s.Opacity(0),
-								s.GroupHover(s.Opacity(1)),
-								s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
-								stCalFade,
-							).
-								Label(a.trFn("memo.delete")).
-								Tooltip(a.trFn("memo.delete")).
-								OnClick(func() {
-									pillDblClickedAt = time.Now()
-									a.confirmDeleteMemo(m)
-								}).
-								Children(func() {
-									ui.Icon(icTrash).Style(s.Size(11, 11))
-								})
+							// Compact '×' close icon -> inline "Confirm" pill on first click (less crowded than trash icon).
+							a.inlineDeleteButton(icClose, 10.5, true, confirmDel, nil, markPillDel, func() {
+								a.deleteMemo(m)
+							})
 						})
 				}
 			})

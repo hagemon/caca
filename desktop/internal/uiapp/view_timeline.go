@@ -22,36 +22,6 @@ var quickReactionEmojis = []string{
 	"👏", "⭐", "😢", "💯",
 }
 
-type reactionGroup struct {
-	Emoji string
-	Count int
-	Mine  bool
-}
-
-func groupReactions(list []memos.Reaction, myUserName string) []reactionGroup {
-	if len(list) == 0 {
-		return nil
-	}
-	var out []reactionGroup
-	index := map[string]int{}
-	for _, r := range list {
-		if r.ReactionType == "" {
-			continue
-		}
-		idx, ok := index[r.ReactionType]
-		if !ok {
-			idx = len(out)
-			index[r.ReactionType] = idx
-			out = append(out, reactionGroup{Emoji: r.ReactionType})
-		}
-		out[idx].Count++
-		if myUserName != "" && r.Creator == myUserName {
-			out[idx].Mine = true
-		}
-	}
-	return out
-}
-
 func (a *appModel) isCompactStatusTagView() bool {
 	if a.activeNav.Get() != navTag {
 		return false
@@ -238,8 +208,10 @@ func (a *appModel) memoCardView(memoName string) {
 		return memoHasTag(findMemo(), t)
 	})
 
-	menuOpen := ui.NewSignal(false)
-	emojiOpen := ui.NewSignal(false)
+	copiedSig := ui.NewSignal(false)
+	confirmDeleteSig := ui.NewSignal(false)
+	var actionClickedAt time.Time
+	markAction := func() { actionClickedAt = time.Now() }
 
 	cardMDOpts := a.newMarkdownOptions(func(line int, checked bool) {
 		if m := peekMemo(); m.Name != "" {
@@ -269,6 +241,7 @@ func (a *appModel) memoCardView(memoName string) {
 	}
 
 	// Double-click anywhere on the card enters editing directly (in addition to the edit pen icon!).
+	// Right-click exposes secondary actions (Archive/Restore) without cluttering the card header.
 	ui.Column().Group().Style(
 		s.Width(s.Fill),
 		s.Radius(10),
@@ -278,15 +251,23 @@ func (a *appModel) memoCardView(memoName string) {
 		s.Padding(13, 16),
 		s.Gap(6),
 		s.Hover(s.BorderColor(colBorderHover)),
-	).OnPointer(func(ev ui.PointerEvent) {
+		stCalFade,
+	).ContextMenu(buildCardMenu).OnHover(func(inside bool) {
+		if !inside && confirmDeleteSig.Peek() {
+			confirmDeleteSig.Set(false)
+		}
+	}).OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+			if time.Since(actionClickedAt) < 350*time.Millisecond {
+				return
+			}
 			a.lastCardDblClick = time.Now()
 			if m := peekMemo(); m.Name != "" {
 				a.openEditMemoEditor(m)
 			}
 		}
 	}).Children(func() {
-		// Card Header: Pin + Timestamp | Todo + Done + Emoji + Edit + More
+		// Card Header: Pin badge + Timestamp | [Todo][Done]  [Copy][Pin][Edit]  [Delete->Confirm]
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Show(func() bool { return findMemo().Pinned }, func() {
 				ui.Icon(icPin).Style(s.Size(11.5, 11.5), s.TextColor(a.accentColor), s.Shrink(0))
@@ -298,185 +279,158 @@ func (a *appModel) memoCardView(memoName string) {
 
 			ui.Spacer()
 
-			ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
-				// 1. Todo status button (hidden at rest so it doesn't duplicate bottom tags; shows yellow highlight on hover!).
-				ui.ButtonBase().Style(
-					s.Size(24, 24),
-					s.Radius(6),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Cursor(s.CursorPointer),
-					s.Dynamic(func() s.Attr {
-						if isTodoMemo.Get() {
-							return s.Of(
-								s.Opacity(0),
-								s.GroupHover(s.Opacity(1)),
-								s.Background(colStatusTodoBG),
-								s.TextColor(colStatusTodo),
-							)
-						}
-						return s.Of(
-							s.Opacity(0),
-							s.GroupHover(s.Opacity(1)),
-							s.TextColor(colTextMuted),
-							s.Hover(s.Background(colStatusTodoBG), s.TextColor(colStatusTodo)),
-						)
-					}),
-				).
-					Label(a.trFn("memo.todo")).
-					Tooltip(a.trFn("memo.todo")).
-					OnClick(func() {
-						if m := peekMemo(); m.Name != "" {
-							a.toggleMemoStatus(m, "todo")
-						}
-					}).
-					Children(func() { ui.Icon(icTodoCircle).Style(s.Size(14, 14)) })
+			keepVisible := func() bool { return confirmDeleteSig.Get() || copiedSig.Get() }
 
-				// 2. Done status button (hidden at rest; shows green highlight on hover!).
-				ui.ButtonBase().Style(
-					s.Size(24, 24),
-					s.Radius(6),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Cursor(s.CursorPointer),
-					s.Dynamic(func() s.Attr {
-						if isDoneMemo.Get() {
-							return s.Of(
-								s.Opacity(0),
-								s.GroupHover(s.Opacity(1)),
-								s.Background(colStatusDoneBG),
-								s.TextColor(colStatusDone),
-							)
-						}
-						return s.Of(
-							s.Opacity(0),
-							s.GroupHover(s.Opacity(1)),
-							s.TextColor(colTextMuted),
-							s.Hover(s.Background(colStatusDoneBG), s.TextColor(colStatusDone)),
-						)
-					}),
-				).
-					Label(a.trFn("memo.done")).
-					Tooltip(a.trFn("memo.done")).
-					OnClick(func() {
-						if m := peekMemo(); m.Name != "" {
-							a.toggleMemoStatus(m, "done")
-						}
-					}).
-					Children(func() { ui.Icon(icCheckCircle).Style(s.Size(14, 14)) })
-
-				// 3. Emoji reaction picker button (Memos Web parity!).
-				emojiAnchor := ui.ButtonBase().Style(
-					stIconBtnSm,
-					s.Dynamic(func() s.Attr {
-						if emojiOpen.Get() {
-							return s.Of(s.Opacity(1), s.Background(colFlatHover), s.TextColor(colText))
-						}
-						return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
-					}),
-				).
-					Label(a.trFn("memo.react")).
-					Tooltip(a.trFn("memo.react")).
-					OnClick(func() { emojiOpen.Set(!emojiOpen.Peek()) }).
-					Children(func() { ui.Icon(icSmilePlus).Style(s.Size(13.5, 13.5)) })
-
-				ui.PopoverBase(emojiAnchor, emojiOpen, func(panel ui.Element) {
-					panel.Style(
-						s.Padding(8),
-						s.Radius(10),
-						s.Background(colCard),
-						s.BorderWidth(1),
-						s.BorderColor(colBorder),
-						s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: colModalShadow}),
-					)
-					ui.Column().Style(s.Gap(4)).Children(func() {
-						for row := 0; row < 4; row++ {
-							rIdx := row
-							ui.Row().Style(s.Gap(4)).Children(func() {
-								for col := 0; col < 4; col++ {
-									em := quickReactionEmojis[rIdx*4+col]
-									ui.ButtonBase().Style(
-										s.Size(30, 30),
-										s.Radius(7),
-										s.Align(s.Center),
-										s.Justify(s.Center),
-										s.Cursor(s.CursorPointer),
-										s.Hover(s.Background(colFlatFace)),
-										s.Pressed(s.Background(colFlatPressed)),
-									).Label(em).OnClick(func() {
-										emojiOpen.Set(false)
-										if m := peekMemo(); m.Name != "" {
-											a.toggleMemoReaction(m, em)
-										}
-									}).Children(func() {
-										ui.Text(em).Style(s.FontSize(15))
-									})
-								}
-							})
-						}
-					})
-				}, ui.Placement{Align: s.End, Offset: 4})
-
-				// 4. Edit pen button (kept alongside double-click!).
-				ui.ButtonBase().Style(
-					stIconBtnSm,
-					s.Dynamic(func() s.Attr {
-						if menuOpen.Get() || emojiOpen.Get() {
-							return s.Opacity(1)
-						}
-						return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
-					}),
-				).
-					Label(a.trFn("memo.edit")).
-					Tooltip(a.trFn("memo.edit")).
-					OnClick(func() {
-						if m := peekMemo(); m.Name != "" {
-							a.openEditMemoEditor(m)
-						}
-					}).
-					Children(func() { ui.Icon(icEdit).Style(s.Size(13.5, 13.5)) })
-
-				// 4b. Delete icon on hover in Calendar view (asks for confirmation).
-				ui.Show(func() bool { return a.activeNav.Get() == navCalendar }, func() {
+			// Sunbeam proximity grouping: 2px inside semantic groups, 8px between groups (no dividers or '...').
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
+				// Group 1: Dual mutually-exclusive Todo / Done toggles.
+				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 					ui.ButtonBase().Style(
-						stIconBtnSm,
+						s.Size(24, 24),
+						s.Radius(6),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						stCalFade,
 						s.Dynamic(func() s.Attr {
-							if menuOpen.Get() || emojiOpen.Get() {
-								return s.Of(s.Opacity(1), s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)))
+							vis := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+							if keepVisible() {
+								vis = s.Opacity(1)
 							}
-							return s.Of(
-								s.Opacity(0),
-								s.GroupHover(s.Opacity(1)),
-								s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
-							)
+							if isTodoMemo.Get() {
+								return s.Of(vis, s.Background(colStatusTodoBG), s.TextColor(colStatusTodo))
+							}
+							return s.Of(vis, s.Background(colTransparent), s.TextColor(colTextMuted), s.Hover(s.Background(colStatusTodoBG), s.TextColor(colStatusTodo)))
 						}),
 					).
-						Label(a.trFn("memo.delete")).
-						Tooltip(a.trFn("memo.delete")).
-						OnClick(func() {
-							if m := peekMemo(); m.Name != "" {
-								a.confirmDeleteMemo(m)
+						Label(a.trFn("memo.todo")).
+						Tooltip(a.trFn("memo.todo")).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress {
+								markAction()
 							}
 						}).
-						Children(func() { ui.Icon(icTrash).Style(s.Size(13, 13)) })
+						OnClick(func() {
+							markAction()
+							if m := peekMemo(); m.Name != "" {
+								a.toggleMemoStatus(m, "todo")
+							}
+						}).
+						Children(func() { ui.Icon(icTodoCircle).Style(s.Size(14, 14)) })
+
+					ui.ButtonBase().Style(
+						s.Size(24, 24),
+						s.Radius(6),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						stCalFade,
+						s.Dynamic(func() s.Attr {
+							vis := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+							if keepVisible() {
+								vis = s.Opacity(1)
+							}
+							if isDoneMemo.Get() {
+								return s.Of(vis, s.Background(colStatusDoneBG), s.TextColor(colStatusDone))
+							}
+							return s.Of(vis, s.Background(colTransparent), s.TextColor(colTextMuted), s.Hover(s.Background(colStatusDoneBG), s.TextColor(colStatusDone)))
+						}),
+					).
+						Label(a.trFn("memo.done")).
+						Tooltip(a.trFn("memo.done")).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress {
+								markAction()
+							}
+						}).
+						OnClick(func() {
+							markAction()
+							if m := peekMemo(); m.Name != "" {
+								a.toggleMemoStatus(m, "done")
+							}
+						}).
+						Children(func() { ui.Icon(icCheckCircle).Style(s.Size(14, 14)) })
 				})
 
-				// 5. More '...' popover menu.
-				ui.ButtonBase().Style(
-					stIconBtnSm,
-					s.Dynamic(func() s.Attr {
-						if menuOpen.Get() || emojiOpen.Get() {
-							return s.Opacity(1)
+				// Group 2: Copy, Pin, Edit.
+				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+					a.inlineCopyButton(copiedSig, keepVisible, markAction, func() {
+						if m := peekMemo(); m.Name != "" {
+							a.copyMemoText(m)
 						}
-						return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
-					}),
-				).
-					Label(a.trFn("memo.more")).
-					PopoverMenuButton(buildCardMenu, ui.PopoverMenuButtonOptions{
-						Placement: ui.Placement{Align: s.End, Offset: 4},
-						Open:      menuOpen,
-					}).
-					Children(func() { ui.Icon(icMore).Style(s.Size(13, 13)) })
+					})
+
+					ui.ButtonBase().Style(
+						stIconBtnSm,
+						stCalFade,
+						s.Dynamic(func() s.Attr {
+							vis := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+							if keepVisible() {
+								vis = s.Opacity(1)
+							}
+							if findMemo().Pinned {
+								return s.Of(vis, s.Background(a.accentSoft()), s.TextColor(a.accentColor()))
+							}
+							return vis
+						}),
+					).
+						Label(func() string {
+							if findMemo().Pinned {
+								return a.tr("memo.unpin")
+							}
+							return a.tr("memo.pin")
+						}).
+						Tooltip(func() string {
+							if findMemo().Pinned {
+								return a.tr("memo.unpin")
+							}
+							return a.tr("memo.pin")
+						}).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress {
+								markAction()
+							}
+						}).
+						OnClick(func() {
+							markAction()
+							if m := peekMemo(); m.Name != "" {
+								a.toggleMemoPin(m)
+							}
+						}).
+						Children(func() { ui.Icon(icPin).Style(s.Size(13, 13)) })
+
+					ui.ButtonBase().Style(
+						stIconBtnSm,
+						stCalFade,
+						s.Dynamic(func() s.Attr {
+							if keepVisible() {
+								return s.Opacity(1)
+							}
+							return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+						}),
+					).
+						Label(a.trFn("memo.edit")).
+						Tooltip(a.trFn("memo.edit")).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress {
+								markAction()
+							}
+						}).
+						OnClick(func() {
+							markAction()
+							if m := peekMemo(); m.Name != "" {
+								a.openEditMemoEditor(m)
+							}
+						}).
+						Children(func() { ui.Icon(icEdit).Style(s.Size(13, 13)) })
+				})
+
+				// Group 3: Inline two-click Delete -> Confirm button (no modal!).
+				a.inlineDeleteButton(icTrash, 13, false, confirmDeleteSig, keepVisible, markAction, func() {
+					if m := peekMemo(); m.Name != "" {
+						a.deleteMemo(m)
+					}
+				})
 			})
 		})
 
@@ -532,14 +486,13 @@ func (a *appModel) memoCardView(memoName string) {
 			})
 		})
 
-		// Footer row: Emoji Reactions + Tags (clean inline pills).
+		// Footer row: Tags (clean inline pills; emoji reactions streamlined out).
 		ui.Show(func() bool {
 			m := findMemo()
-			return len(m.Reactions) > 0 || len(m.Tags) > 0 || len(memos.ExtractTags(m.Content)) > 0
+			return len(m.Tags) > 0 || len(memos.ExtractTags(m.Content)) > 0
 		}, func() {
 			ui.Dynamic(func() {
 				m := findMemo()
-				groups := groupReactions(m.Reactions, a.currentUser.Get().Name)
 				tags := m.Tags
 				if len(tags) == 0 {
 					tags = memos.ExtractTags(m.Content)
@@ -548,33 +501,6 @@ func (a *appModel) memoCardView(memoName string) {
 				doneT := memos.SanitizeTag(a.doneTag.Get())
 
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6), s.PaddingTop(4)).Children(func() {
-					// Emoji reaction pills (click to toggle!).
-					for _, g := range groups {
-						grp := g
-						ui.ButtonBase().Style(
-							s.Height(24),
-							s.Padding(0, 8),
-							s.Radius(12),
-							s.Align(s.Center),
-							s.Gap(4),
-							s.Cursor(s.CursorPointer),
-							s.BorderWidth(1),
-							s.Dynamic(func() s.Attr {
-								if grp.Mine {
-									return s.Of(s.Background(colFlatHover), s.BorderColor(colBorderHover))
-								}
-								return s.Of(s.Background(colFlatFace), s.BorderColor(colTransparent), s.Hover(s.Background(colFlatHover)))
-							}),
-						).Label(grp.Emoji).OnClick(func() {
-							if cur := peekMemo(); cur.Name != "" {
-								a.toggleMemoReaction(cur, grp.Emoji)
-							}
-						}).Children(func() {
-							ui.Text(grp.Emoji).Style(s.FontSize(12.5))
-							ui.Text(fmt.Sprintf("%d", grp.Count)).Style(s.FontSize(11), s.TextColor(colTextMuted))
-						})
-					}
-
 					// Tag pills (Todo & Done tags carry their Sunbeam semantic tint!).
 					for _, t := range tags {
 						tagName := t
@@ -805,7 +731,11 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 		}
 	}, nil)
 
-	menuOpen := ui.NewSignal(false)
+	copiedSig := ui.NewSignal(false)
+	confirmDeleteSig := ui.NewSignal(false)
+	var actionClickedAt time.Time
+	markAction := func() { actionClickedAt = time.Now() }
+
 	buildRowMenu := func(menu *ui.Menu) {
 		m := peekMemo()
 		if m.Name == "" {
@@ -842,8 +772,15 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 		s.Background(colTransparent),
 		s.Hover(s.Background(colFlatFace)),
 		stCalFade,
-	).OnPointer(func(ev ui.PointerEvent) {
+	).ContextMenu(buildRowMenu).OnHover(func(inside bool) {
+		if !inside && confirmDeleteSig.Peek() {
+			confirmDeleteSig.Set(false)
+		}
+	}).OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+			if time.Since(actionClickedAt) < 350*time.Millisecond {
+				return
+			}
 			a.lastCardDblClick = time.Now()
 			if m := peekMemo(); m.Name != "" {
 				a.openEditMemoEditor(m)
@@ -892,7 +829,13 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 					return a.tr("memo.done")
 				}).
 				OnHover(statusHovered.Set).
+				OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerPress {
+						markAction()
+					}
+				}).
 				OnClick(func() {
+					markAction()
 					if m := peekMemo(); m.Name != "" {
 						if isDoneMemo.Peek() {
 							a.toggleMemoStatus(m, "todo")
@@ -927,66 +870,87 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 				}),
 			)
 
-			// Hover actions (fade in gently beside timestamp).
-			ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
-				ui.ButtonBase().Style(
-					stIconBtnSm,
-					stCalFade,
-					s.Dynamic(func() s.Attr {
-						if menuOpen.Get() {
-							return s.Opacity(1)
-						}
-						return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
-					}),
-				).
-					Label(a.trFn("memo.edit")).
-					Tooltip(a.trFn("memo.edit")).
-					OnClick(func() {
-						if m := peekMemo(); m.Name != "" {
-							a.openEditMemoEditor(m)
-						}
-					}).
-					Children(func() { ui.Icon(icEdit).Style(s.Size(12.5, 12.5)) })
+			keepVisible := func() bool { return confirmDeleteSig.Get() || copiedSig.Get() }
 
-				ui.ButtonBase().Style(
-					stIconBtnSm,
-					stCalFade,
-					s.Dynamic(func() s.Attr {
-						if menuOpen.Get() {
-							return s.Of(s.Opacity(1), s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)))
-						}
-						return s.Of(
-							s.Opacity(0),
-							s.GroupHover(s.Opacity(1)),
-							s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
-						)
-					}),
-				).
-					Label(a.trFn("memo.delete")).
-					Tooltip(a.trFn("memo.delete")).
-					OnClick(func() {
+			// Unified hover actions: [Copy][Pin][Edit]  [Delete->Confirm] (no '...').
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+					a.inlineCopyButton(copiedSig, keepVisible, markAction, func() {
 						if m := peekMemo(); m.Name != "" {
-							a.confirmDeleteMemo(m)
+							a.copyMemoText(m)
 						}
-					}).
-					Children(func() { ui.Icon(icTrash).Style(s.Size(12.5, 12.5)) })
+					})
 
-				ui.ButtonBase().Style(
-					stIconBtnSm,
-					stCalFade,
-					s.Dynamic(func() s.Attr {
-						if menuOpen.Get() {
-							return s.Opacity(1)
-						}
-						return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
-					}),
-				).
-					Label(a.trFn("memo.more")).
-					PopoverMenuButton(buildRowMenu, ui.PopoverMenuButtonOptions{
-						Placement: ui.Placement{Align: s.End, Offset: 4},
-						Open:      menuOpen,
-					}).
-					Children(func() { ui.Icon(icMore).Style(s.Size(12.5, 12.5)) })
+					ui.ButtonBase().Style(
+						stIconBtnSm,
+						stCalFade,
+						s.Dynamic(func() s.Attr {
+							vis := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+							if keepVisible() {
+								vis = s.Opacity(1)
+							}
+							if rowData.Get().Pinned {
+								return s.Of(vis, s.Background(a.accentSoft()), s.TextColor(a.accentColor()))
+							}
+							return vis
+						}),
+					).
+						Label(func() string {
+							if rowData.Get().Pinned {
+								return a.tr("memo.unpin")
+							}
+							return a.tr("memo.pin")
+						}).
+						Tooltip(func() string {
+							if rowData.Get().Pinned {
+								return a.tr("memo.unpin")
+							}
+							return a.tr("memo.pin")
+						}).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress {
+								markAction()
+							}
+						}).
+						OnClick(func() {
+							markAction()
+							if m := peekMemo(); m.Name != "" {
+								a.toggleMemoPin(m)
+							}
+						}).
+						Children(func() { ui.Icon(icPin).Style(s.Size(12.5, 12.5)) })
+
+					ui.ButtonBase().Style(
+						stIconBtnSm,
+						stCalFade,
+						s.Dynamic(func() s.Attr {
+							if keepVisible() {
+								return s.Opacity(1)
+							}
+							return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+						}),
+					).
+						Label(a.trFn("memo.edit")).
+						Tooltip(a.trFn("memo.edit")).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress {
+								markAction()
+							}
+						}).
+						OnClick(func() {
+							markAction()
+							if m := peekMemo(); m.Name != "" {
+								a.openEditMemoEditor(m)
+							}
+						}).
+						Children(func() { ui.Icon(icEdit).Style(s.Size(12.5, 12.5)) })
+				})
+
+				a.inlineDeleteButton(icTrash, 12.5, false, confirmDeleteSig, keepVisible, markAction, func() {
+					if m := peekMemo(); m.Name != "" {
+						a.deleteMemo(m)
+					}
+				})
 			})
 
 			// Right-aligned tabular time label.
@@ -1054,6 +1018,163 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 			})
 		})
 	})
+}
+
+// inlineCopyButton copies memo Markdown and switches to a green checkmark for 1.2s as quiet in-place feedback.
+func (a *appModel) inlineCopyButton(copied *ui.Signal[bool], keepVisible func() bool, onMarkAction func(), onCopy func()) {
+	ui.ButtonBase().Style(
+		stIconBtnSm,
+		stCalFade,
+		s.Dynamic(func() s.Attr {
+			if copied.Get() {
+				return s.Of(s.Opacity(1), s.Background(colStatusDoneBG), s.TextColor(colStatusDone))
+			}
+			if keepVisible != nil && keepVisible() {
+				return s.Opacity(1)
+			}
+			return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+		}),
+	).
+		Label(func() string {
+			if copied.Get() {
+				return a.tr("memo.copied")
+			}
+			return a.tr("memo.copy")
+		}).
+		Tooltip(func() string {
+			if copied.Get() {
+				return a.tr("memo.copied")
+			}
+			return a.tr("memo.copy")
+		}).
+		OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && onMarkAction != nil {
+				onMarkAction()
+			}
+		}).
+		OnClick(func() {
+			if onMarkAction != nil {
+				onMarkAction()
+			}
+			if onCopy != nil {
+				onCopy()
+			}
+			copied.Set(true)
+			time.AfterFunc(1200*time.Millisecond, func() {
+				a.post(func() { copied.Set(false) })
+			})
+		}).
+		Children(func() {
+			ui.Show(
+				copied,
+				func() { ui.Icon(icCheck).Style(s.Size(13, 13)) },
+				func() { ui.Icon(icCopy).Style(s.Size(12.5, 12.5)) },
+			)
+		})
+}
+
+// inlineDeleteButton turns in-place into a slightly wider red "Confirm" pill on first click,
+// so a quick second click without moving the mouse deletes immediately with no modal interruption.
+func (a *appModel) inlineDeleteButton(icon *ui.SVG, iconSize float32, compact bool, confirming *ui.Signal[bool], keepVisible func() bool, onMarkAction func(), onConfirm func()) {
+	restSize := float32(24)
+	radius := float32(6)
+	fontSize := float32(11)
+	if compact {
+		restSize = 18
+		radius = 4
+		fontSize = 10
+	}
+
+	ui.ButtonBase().Style(
+		s.Height(s.Px(restSize)),
+		s.Radius(radius),
+		s.Shrink(0),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Cursor(s.CursorPointer),
+		stInlineDeleteFade,
+		s.Dynamic(func() s.Attr {
+			if confirming.Get() {
+				confirmW := float32(44)
+				if compact {
+					confirmW = 36
+				}
+				if a.language.Get() == "en" {
+					confirmW = 58
+					if compact {
+						confirmW = 50
+					}
+				}
+				return s.Of(
+					s.Width(s.Px(confirmW)),
+					s.Background(colDanger),
+					s.TextColor(colWhite),
+					s.Opacity(1),
+					s.Hover(s.Opacity(0.9)),
+				)
+			}
+			vis := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+			if keepVisible != nil && keepVisible() {
+				vis = s.Opacity(1)
+			}
+			fg := colTextMuted
+			if compact {
+				fg = colTextFaint
+			}
+			return s.Of(
+				vis,
+				s.Width(s.Px(restSize)),
+				s.Background(colTransparent),
+				s.TextColor(fg),
+				s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
+			)
+		}),
+	).
+		Label(func() string {
+			if confirming.Get() {
+				return a.tr("memo.confirmDelete")
+			}
+			return a.tr("memo.delete")
+		}).
+		Tooltip(func() string {
+			if confirming.Get() {
+				return a.tr("memo.confirmDelete")
+			}
+			return a.tr("memo.delete")
+		}).
+		OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && onMarkAction != nil {
+				onMarkAction()
+			}
+		}).
+		OnClick(func() {
+			if onMarkAction != nil {
+				onMarkAction()
+			}
+			if !confirming.Peek() {
+				confirming.Set(true)
+				return
+			}
+			confirming.Set(false)
+			if onConfirm != nil {
+				onConfirm()
+			}
+		}).
+		Children(func() {
+			ui.Show(
+				confirming,
+				func() {
+					ui.Text(a.trFn("memo.confirmDelete")).Style(
+						s.FontSize(fontSize),
+						s.FontWeight(s.Medium),
+						s.SingleLine(true),
+					)
+				},
+				func() {
+					ui.Icon(icon).Style(s.Size(s.Px(iconSize), s.Px(iconSize)))
+				},
+			)
+		})
 }
 
 func (a *appModel) formatMemoTime(t time.Time) string {

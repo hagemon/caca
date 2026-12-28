@@ -195,8 +195,9 @@ func monoFontName() string {
 var (
 	sidebarMotion = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(0.22, 1, 0.36, 1)}
 	// Sunbeam --ease-out (cubic-bezier(.22, 1, .36, 1)) soft color/opacity fade for calendar hover & selection highlights.
-	calHoverMotion = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.CubicBezier(0.22, 1, 0.36, 1), Oklab: true}
-	stCalFade      = ui.Animate(&ui.Transition{Colors: true, Opacity: true, Animation: calHoverMotion})
+	calHoverMotion     = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.CubicBezier(0.22, 1, 0.36, 1), Oklab: true}
+	stCalFade          = ui.Animate(&ui.Transition{Colors: true, Opacity: true, Animation: calHoverMotion})
+	stInlineDeleteFade = ui.Animate(&ui.Transition{Colors: true, Opacity: true, Width: true, Animation: calHoverMotion})
 )
 
 var (

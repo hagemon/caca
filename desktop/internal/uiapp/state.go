@@ -1572,29 +1572,43 @@ func (a *appModel) toggleMemoTask(m memos.Memo, line int, checked bool) {
 	}()
 }
 
+func (a *appModel) deleteMemo(m memos.Memo) {
+	if strings.TrimSpace(m.Name) == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := a.client.DeleteMemo(ctx, m.Name)
+		a.post(func() {
+			if err != nil {
+				a.toast(err.Error())
+				return
+			}
+			a.toast(a.trPeek("memo.deleted"))
+			a.refreshAll()
+			a.cloudDeleteMemoAsync(m.Name)
+		})
+	}()
+}
+
 func (a *appModel) confirmDeleteMemo(m memos.Memo) {
 	a.openConfirm(
 		a.trPeek("memo.deleteTitle"),
 		a.trPeek("memo.deleteMsg"),
 		a.trPeek("memo.delete"),
 		true,
-		func() {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				err := a.client.DeleteMemo(ctx, m.Name)
-				a.post(func() {
-					if err != nil {
-						a.toast(err.Error())
-						return
-					}
-					a.toast(a.trPeek("memo.deleted"))
-					a.refreshAll()
-					a.cloudDeleteMemoAsync(m.Name)
-				})
-			}()
-		},
+		func() { a.deleteMemo(m) },
 	)
+}
+
+func (a *appModel) copyMemoText(m memos.Memo) {
+	a.mu.Lock()
+	c := a.ctx
+	a.mu.Unlock()
+	if c != nil {
+		c.Clipboard().SetText(m.Content)
+	}
 }
 
 func (a *appModel) copyMemoMarkdown(m memos.Memo) {
