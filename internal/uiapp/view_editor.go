@@ -13,10 +13,48 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
+	arcmdmodel "caca/internal/arcmd/document"
+	arcmdeditor "caca/internal/arcmd/editor"
 	"caca/internal/memos"
 )
+
+func (a *appModel) resetArcEditor(initialMD string, placeCaretAtEnd bool) {
+	syncArcMDLanguage(a.language.Peek())
+	ed := arcmdeditor.New(initialMD)
+	if placeCaretAtEnd {
+		n := ed.Len()
+		ed.SetSelection(n, n)
+	}
+	ed.Focus()
+	a.arcEditor = ed
+	a.arcEditorSyncedVer = ed.Version()
+	a.editorContent.Set(initialMD)
+	a.editorDocGen.Set(a.editorDocGen.Peek() + 1)
+}
+
+func (a *appModel) syncFromArcEditor(ed *arcmdeditor.Editor) string {
+	if ed == nil || a.arcEditor != ed {
+		return a.editorContent.Peek()
+	}
+	md := arcmdeditor.ExportMarkdownWithLineEnding(ed.Committed(), arcmdeditor.LineEndingLF)
+	a.arcEditorSyncedVer = ed.Version()
+	if a.editorContent.Peek() != md {
+		a.editorContent.Set(md)
+	}
+	return md
+}
+
+func (a *appModel) currentEditorMarkdown() string {
+	ed := a.arcEditor
+	if ed != nil && (ed.Composing() || ed.Version() != a.arcEditorSyncedVer) {
+		if ed.Composing() {
+			ed.LeavePreedit()
+		}
+		return a.syncFromArcEditor(ed)
+	}
+	return a.editorContent.Peek()
+}
 
 func (a *appModel) openNewMemoEditor(dateHint string) {
 	dateHint = strings.TrimSpace(dateHint)
@@ -24,7 +62,6 @@ func (a *appModel) openNewMemoEditor(dateHint string) {
 		dateHint = time.Now().Format("2006-01-02")
 	}
 	a.editorMemoName.Set("")
-	a.editorContent.Set("")
 	a.editorVisibility.Set("PRIVATE")
 	a.editorPinned.Set(false)
 	a.editorDate.Set(dateHint)
@@ -36,11 +73,14 @@ func (a *appModel) openNewMemoEditor(dateHint string) {
 	a.editorSavedMsg.Set("")
 	a.editorSaving.Set(false)
 	a.editorUploading.Set(false)
+
+	initial := ""
 	if a.activeNav.Peek() == navTag {
 		if t := strings.TrimSpace(a.activeTag.Peek()); t != "" {
-			a.editorContent.Set("#" + t + " ")
+			initial = "#" + t + " "
 		}
 	}
+	a.resetArcEditor(initial, initial != "")
 	a.editorOpen.Set(true)
 }
 
@@ -51,7 +91,6 @@ func (a *appModel) openEditMemoEditor(m memos.Memo) {
 	}
 	origDate := origTime.Format("2006-01-02")
 	a.editorMemoName.Set(m.Name)
-	a.editorContent.Set(m.Content)
 	vis := m.Visibility
 	if vis == "" {
 		vis = "PRIVATE"
@@ -68,6 +107,7 @@ func (a *appModel) openEditMemoEditor(m memos.Memo) {
 	a.editorSaving.Set(false)
 	a.editorUploading.Set(false)
 	// NOTE: calExpanded is intentionally preserved so returning from editor keeps expanded full-calendar state!
+	a.resetArcEditor(m.Content, false)
 	a.editorOpen.Set(true)
 }
 
@@ -75,41 +115,8 @@ func (a *appModel) closeEditor() {
 	a.editorOpen.Set(false)
 	a.editorError.Set("")
 	a.editorSavedMsg.Set("")
-}
-
-func (a *appModel) insertMarkdownSnippet(prefix, suffix, placeholder string) {
-	el := a.editorAreaRef
-	if el != nil && el.Valid() {
-		start, end := el.TextSelection()
-		cur := a.editorContent.Peek()
-		runes := []rune(cur)
-		if start < 0 {
-			start = len(runes)
-		}
-		if end < start {
-			end = start
-		}
-		if end > len(runes) {
-			end = len(runes)
-		}
-		selected := string(runes[start:end])
-		inner := selected
-		if inner == "" {
-			inner = placeholder
-		}
-		ins := prefix + inner + suffix
-		el.ReplaceText(start, end, ins)
-		cursorStart := start + len([]rune(prefix))
-		cursorEnd := cursorStart + len([]rune(inner))
-		el.SetTextSelection(cursorStart, cursorEnd)
-		el.Focus()
-		return
-	}
-	cur := a.editorContent.Peek()
-	if cur != "" && !strings.HasSuffix(cur, "\n") {
-		cur += "\n"
-	}
-	a.editorContent.Set(cur + prefix + placeholder + suffix)
+	a.arcEditor = nil
+	a.arcEditorSyncedVer = 0
 }
 
 func (a *appModel) addEditorTag(raw string) {
@@ -117,17 +124,21 @@ func (a *appModel) addEditorTag(raw string) {
 	if tag == "" {
 		return
 	}
-	a.editorContent.Set(memos.AppendTag(a.editorContent.Peek(), tag))
+	cur := a.currentEditorMarkdown()
+	next := memos.AppendTag(cur, tag)
+	a.resetArcEditor(next, true)
 	a.editorTagInput.Set("")
 }
 
 func (a *appModel) removeEditorTag(tag string) {
-	a.editorContent.Set(memos.RemoveTag(a.editorContent.Peek(), tag))
+	cur := a.currentEditorMarkdown()
+	next := memos.RemoveTag(cur, tag)
+	a.resetArcEditor(next, true)
 }
 
 func (a *appModel) toggleEditorStatus(target string) {
 	todoT, doneT := a.normalizedStatusTags()
-	cur := a.editorContent.Peek()
+	cur := a.currentEditorMarkdown()
 	tags := memos.ExtractTags(cur)
 	isTodo := slices.Contains(tags, todoT)
 	isDone := slices.Contains(tags, doneT)
@@ -150,7 +161,7 @@ func (a *appModel) toggleEditorStatus(target string) {
 	default:
 		return
 	}
-	a.editorContent.Set(cur)
+	a.resetArcEditor(cur, true)
 }
 
 func (a *appModel) pickAndUploadImages() {
@@ -177,7 +188,7 @@ func (a *appModel) pickAndUploadImages() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.uploadAttachmentFiles(paths, false)
+		a.uploadAttachmentFilesAt(paths, false, -1)
 	}()
 }
 
@@ -246,11 +257,41 @@ func (a *appModel) handleClipboardImagePaste(quick bool) bool {
 			}
 		}
 		if len(imgFiles) > 0 {
-			a.uploadAttachmentFiles(imgFiles, quick)
+			a.uploadAttachmentFilesAt(imgFiles, quick, -1)
 			return true
 		}
 	}
 	return false
+}
+
+func (a *appModel) handleArcPasteImage(data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	ext := ".png"
+	mimeType := "image/png"
+	if len(data) >= 4 && string(data[:4]) == "GIF8" {
+		ext = ".gif"
+		mimeType = "image/gif"
+	}
+	filename := fmt.Sprintf("pasted-%s%s", time.Now().Format("20060102-150405"), ext)
+	a.uploadAttachmentBytes(filename, mimeType, data, false)
+}
+
+func (a *appModel) handleArcDropFiles(paths []string, at int) {
+	if len(paths) == 0 {
+		return
+	}
+	var imgFiles []string
+	for _, p := range paths {
+		if isImageFilePath(p) {
+			imgFiles = append(imgFiles, p)
+		}
+	}
+	if len(imgFiles) == 0 {
+		return
+	}
+	a.uploadAttachmentFilesAt(imgFiles, false, at)
 }
 
 func (a *appModel) uploadAttachmentBytes(filename, mimeType string, data []byte, quick bool) {
@@ -275,16 +316,34 @@ func (a *appModel) uploadAttachmentBytes(filename, mimeType string, data []byte,
 		att, err := a.client.CreateAttachmentBytes(ctx, filename, mimeType, data)
 		cancel()
 
+		var predecoded *ui.Bitmap
+		if err == nil && !quick && att.IsImage() {
+			if bmp, decErr := ui.DecodeBitmapScaled(data, 1600); decErr == nil {
+				predecoded = bmp
+			}
+		}
+
 		postFn(func() {
 			uploadingSig.Set(false)
 			if err != nil {
 				errSig.Set(err.Error())
 				return
 			}
+			if predecoded != nil {
+				resolved := a.client.ResolveURL(attachmentURL(att))
+				if resolved != "" {
+					a.imgMu.Lock()
+					a.imgCache[resolved] = predecoded
+					delete(a.arcImgFailed, resolved)
+					delete(a.arcImgPending, resolved)
+					a.imgMu.Unlock()
+				}
+			}
 			cur := slices.Clone(attsSig.Peek())
 			cur = append(cur, att)
 			attsSig.Set(cur)
 			if !quick {
+				a.insertAttachmentIntoArcEditor(att, -1)
 				a.toast(a.trPeek("editor.pastedImg"))
 			}
 		})
@@ -292,6 +351,10 @@ func (a *appModel) uploadAttachmentBytes(filename, mimeType string, data []byte,
 }
 
 func (a *appModel) uploadAttachmentFiles(paths []string, quick bool) {
+	a.uploadAttachmentFilesAt(paths, quick, -1)
+}
+
+func (a *appModel) uploadAttachmentFilesAt(paths []string, quick bool, at int) {
 	postFn := a.post
 	uploadingSig := a.editorUploading
 	errSig := a.editorError
@@ -328,6 +391,9 @@ func (a *appModel) uploadAttachmentFiles(paths []string, quick bool) {
 				cur := slices.Clone(attsSig.Peek())
 				cur = append(cur, uploaded...)
 				attsSig.Set(cur)
+				if !quick {
+					a.insertAttachmentsIntoArcEditor(uploaded, at)
+				}
 			}
 			if uploadErr != nil {
 				errSig.Set(uploadErr.Error())
@@ -336,28 +402,124 @@ func (a *appModel) uploadAttachmentFiles(paths []string, quick bool) {
 	}()
 }
 
-func attachmentMarkdownLink(att memos.Attachment) string {
-	path := fmt.Sprintf("/file/attachments/%s/%s", url.PathEscape(att.UID()), url.PathEscape(att.Filename))
+func attachmentURL(att memos.Attachment) string {
 	if strings.TrimSpace(att.ExternalLink) != "" {
-		path = att.ExternalLink
+		return strings.TrimSpace(att.ExternalLink)
 	}
+	return fmt.Sprintf("/file/attachments/%s/%s", url.PathEscape(att.UID()), url.PathEscape(att.Filename))
+}
+
+func attachmentMarkdownLink(att memos.Attachment) string {
+	u := attachmentURL(att)
 	if att.IsImage() {
-		return fmt.Sprintf("![%s](%s)", att.Filename, path)
+		return fmt.Sprintf("![%s](%s)", att.Filename, u)
 	}
-	return fmt.Sprintf("[%s](%s)", att.Filename, path)
+	return fmt.Sprintf("[%s](%s)", att.Filename, u)
+}
+
+func (a *appModel) insertAttachmentIntoArcEditor(att memos.Attachment, at int) {
+	a.insertAttachmentsIntoArcEditor([]memos.Attachment{att}, at)
+}
+
+func (a *appModel) insertAttachmentsIntoArcEditor(atts []memos.Attachment, at int) {
+	if len(atts) == 0 {
+		return
+	}
+	ed := a.arcEditor
+	if ed == nil {
+		cur := a.editorContent.Peek()
+		for _, att := range atts {
+			if cur != "" && !strings.HasSuffix(cur, "\n") {
+				cur += "\n"
+			}
+			cur += attachmentMarkdownLink(att)
+		}
+		a.editorContent.Set(cur)
+		return
+	}
+
+	var blocks []*arcmdmodel.Block
+	for _, att := range atts {
+		if att.IsImage() {
+			blk := arcmdmodel.NewBlock("image", att.Filename)
+			blk.URL = attachmentURL(att)
+			blocks = append(blocks, blk)
+		} else {
+			ed.ReplaceText(nil, attachmentMarkdownLink(att))
+		}
+	}
+	if len(blocks) > 0 {
+		if at >= 0 {
+			ed.Engine.InsertAt(at, blocks...)
+		} else {
+			ed.Engine.Edit(func() {
+				for _, blk := range blocks {
+					ed.Engine.Insert(blk)
+				}
+			})
+		}
+		ed.RefreshResources()
+	}
+	ed.Focus()
+	a.syncFromArcEditor(ed)
 }
 
 func (a *appModel) insertRawAtCursor(text string) {
-	el := a.editorAreaRef
-	if el != nil && el.Valid() {
-		start, end := el.TextSelection()
-		el.ReplaceText(start, end, text)
-		pos := start + len([]rune(text))
-		el.SetTextSelection(pos, pos)
-		el.Focus()
+	if ed := a.arcEditor; ed != nil {
+		ed.ReplaceText(nil, text)
+		ed.Focus()
+		a.syncFromArcEditor(ed)
 		return
 	}
 	a.editorContent.Set(a.editorContent.Peek() + text)
+}
+
+func (a *appModel) arcLoadImage(rawURL string) arcmdeditor.ImageResource {
+	resolved := a.client.ResolveURL(rawURL)
+	if resolved == "" {
+		return arcmdeditor.ImageResource{Problem: arcmdeditor.ImageInvalid}
+	}
+
+	a.imgMu.Lock()
+	if bmp, ok := a.imgCache[resolved]; ok && bmp != nil {
+		a.imgMu.Unlock()
+		w, h := bmp.Size()
+		return arcmdeditor.ImageResource{
+			Bitmap: bmp,
+			Width:  w,
+			Height: h,
+		}
+	}
+	if a.arcImgFailed[resolved] {
+		a.imgMu.Unlock()
+		return arcmdeditor.ImageResource{Problem: arcmdeditor.ImageUnreadable}
+	}
+	alreadyPending := a.arcImgPending[resolved]
+	if !alreadyPending {
+		a.arcImgPending[resolved] = true
+	}
+	a.imgMu.Unlock()
+
+	if !alreadyPending {
+		urlCopy := rawURL
+		resolvedCopy := resolved
+		go func() {
+			_, err := a.loadImageBitmap(urlCopy)
+			a.imgMu.Lock()
+			delete(a.arcImgPending, resolvedCopy)
+			if err != nil {
+				a.arcImgFailed[resolvedCopy] = true
+			}
+			a.imgMu.Unlock()
+
+			a.post(func() {
+				if ed := a.arcEditor; ed != nil {
+					ed.RefreshResources()
+				}
+			})
+		}()
+	}
+	return arcmdeditor.ImageResource{Loading: true}
 }
 
 func (a *appModel) removeEditorAttachment(attName string) {
@@ -378,7 +540,7 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 	if a.editorSaving.Peek() {
 		return
 	}
-	content := strings.TrimSpace(a.editorContent.Peek())
+	content := strings.TrimSpace(a.currentEditorMarkdown())
 	atts := slices.Clone(a.editorAttachments.Peek())
 	if content == "" && len(atts) == 0 {
 		a.editorError.Set(a.trPeek("editor.emptyErr"))
@@ -480,8 +642,7 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 				a.cloudSyncMemoAsync(savedName)
 			}
 			if closeAfter {
-				a.editorOpen.Set(false)
-				a.editorSavedMsg.Set("")
+				a.closeEditor()
 				if memoName == "" {
 					a.toast(a.trPeek("editor.published"))
 				} else {
@@ -493,6 +654,52 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 			}
 		})
 	}()
+}
+
+func (a *appModel) arcEditorOptions(c *ui.Context, ed *arcmdeditor.Editor, width float32) arcmdeditor.Options {
+	dark := false
+	if c != nil && c.Theme() != nil {
+		dark = c.Theme().Dark
+	}
+	th, page := arcEditorTheme(a.accentID.Get(), dark)
+	if width <= 0 {
+		width = 760
+	}
+	return arcmdeditor.Options{
+		Placeholder:        a.tr("editor.bodyPH"),
+		OnDocumentChange:   func() { a.syncFromArcEditor(ed) },
+		FontSize:           15,
+		LineHeight:         1.65,
+		Column:             780,
+		Width:              width,
+		Theme:              th,
+		Page:               page,
+		HideHeader:         true,
+		HideFrontmatter:    true,
+		CompactMargins:     true,
+		HideReadOnlyNotice: true,
+		Attach:             func() { a.pickAndUploadImages() },
+		PasteImage:         func(png []byte) { a.handleArcPasteImage(png) },
+		DropFiles:          func(paths []string, at int) { a.handleArcDropFiles(paths, at) },
+		LoadImage:          a.arcLoadImage,
+		OpenLink: func(u string) {
+			u = strings.TrimSpace(u)
+			if u == "" {
+				return
+			}
+			if strings.HasPrefix(u, "/") {
+				u = a.client.ResolveURL(u)
+			}
+			a.openURL(u)
+		},
+		Reserved: []arcmdeditor.Combo{
+			{Mods: ui.Cmd, Key: ui.KeyS},
+			{Mods: ui.Cmd, Key: ui.KeyEnter},
+		},
+		Bindings: map[string]arcmdeditor.Combo{
+			"newline": {},
+		},
+	}
 }
 
 func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) {
@@ -512,24 +719,13 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 		}
 	})
 
-	// Responsive split: show right preview when window is wide enough, auto-hide when narrowed.
-	showPreview := ui.NewMemo(func() bool {
-		w := winSize.Get().Width
-		if !a.sidebarHidden.Get() {
-			w -= a.sidebarWidth.Get()
-		}
-		return w >= 620
-	})
-
-	editorMDOpts := a.newMarkdownOptions(nil)
-
 	ui.Column().Style(
 		s.Grow(1),
 		s.MinHeight(0),
 		s.Width(s.Fill),
 		s.Background(colCard),
 	).Children(func() {
-		// 1. Minimal 48px Editor Header: Back | spacer | saved hint | visibility | pin | Publish/Done.
+		// 1. Minimal 48px Editor Header: Back | spacer | saved hint | date | todo/done | visibility | pin | Publish/Done.
 		ui.Row().DragWindow().Style(
 			s.Width(s.Fill),
 			s.Height(headerH),
@@ -705,21 +901,16 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 			}
 		})
 
-		// 2. Single slim Formatting + Inline Tags Row.
+		// 2. Clean slim utility bar: Image upload + Emoji insert on left, inline #tags on right.
+		// (All Markdown formatting, math, tables, callouts, and slash commands are handled natively by ArcMD.)
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Shrink(0),
 			s.Padding(2, 20, 9, 20),
 			s.Align(s.Center),
 			s.Wrap(true),
-			s.Gap(4),
+			s.Gap(6),
 		).Children(func() {
-			a.toolbarTextBtn("H", "H", func() { a.insertMarkdownSnippet("# ", "", "") })
-			a.toolbarTextBtn("B", "Bold", func() { a.insertMarkdownSnippet("**", "**", "") })
-			iconButton(icCode, 14, "Code", stIconBtnSm, func() { a.insertMarkdownSnippet("```\n", "\n```", "") })
-			iconButton(icListTodo, 14, "Task", stIconBtnSm, func() { a.insertMarkdownSnippet("- [ ] ", "", "") })
-			a.toolbarTextBtn("∑", "Math", func() { a.insertMarkdownSnippet("$$\n", "\n$$", "E = mc^2") })
-
 			// Upload & insert image button.
 			ui.ButtonBase().Style(
 				s.Height(24),
@@ -750,7 +941,7 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 					})
 				})
 
-			// Emoji insert popover button in editor toolbar.
+			// Emoji insert popover button.
 			edEmojiOpen := ui.NewSignal(false)
 			edEmojiAnchor := ui.ButtonBase().Style(stIconBtnSm).
 				Label(a.trFn("memo.react")).
@@ -857,87 +1048,55 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 			})
 		})
 
-		// 3. Split Editor Body (left write, right live preview — hides preview automatically on narrow windows).
-		ui.Row().Style(
+		// 3. Single-Pane ArcMD Native WYSIWYG Markdown Editor Body (replaces split preview).
+		bodyHost := ui.Column().Style(
 			s.Grow(1),
 			s.MinHeight(0),
+			s.MinWidth(0),
 			s.Width(s.Fill),
-			s.Align(s.Stretch),
+			s.Background(colCard),
 			s.BorderWidth(1, 0, 0, 0),
 			s.BorderColor(colBorder),
-		).Children(func() {
-			// Left write pane
-			ui.Column().Style(
-				s.Grow(1),
-				s.Basis(0),
-				s.MinWidth(0),
-				s.Height(s.Fill),
-				s.Padding(16, 22),
-			).Children(func() {
-				ta := ui.TextAreaBase(a.editorContent).
-					Placeholder(a.trFn("editor.bodyPH")).
-					OnPaste(a.handleEditorPaste).
-					OnSubmit(func() { a.saveEditorMemo(true) })
-				ta.Style(
-					s.Width(s.Fill),
-					s.Grow(1),
-					s.MinHeight(0),
-					s.Padding(2),
-					s.Background(colTransparent),
-					s.BorderWidth(0),
-					s.FontSize(14),
-					s.LineHeight(1.55),
-					s.TextColor(colText),
-				).AutoFocus()
-				a.editorAreaRef = ta
-			})
+			s.Overflow(s.Clip),
+		)
+		bodySize := bodyHost.Size()
+		bodyHost.Children(func() {
+			ui.Dynamic(func() {
+				_ = a.editorDocGen.Get()
+				ed := a.arcEditor
+				if ed == nil {
+					ed = arcmdeditor.New(a.editorContent.Peek())
+					a.arcEditor = ed
+					a.arcEditorSyncedVer = ed.Version()
+				}
 
-			// Right live preview pane (automatically hidden when window shrinks)
-			ui.Show(showPreview, func() {
-				ui.ScrollView().Style(
-					s.Grow(1),
-					s.Basis(0),
-					s.MinWidth(0),
-					s.Height(s.Fill),
-					s.Background(colBackground),
-					s.BorderWidth(0, 0, 0, 1),
-					s.BorderColor(colBorder),
-				).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(16, 24), s.Gap(12)).Children(func() {
-						ui.Show(
-							func() bool {
-								return strings.TrimSpace(a.editorContent.Get()) == "" && len(a.editorAttachments.Get()) == 0
-							},
-							func() {
-								ui.Text(a.trFn("editor.previewPH")).Style(s.FontSize(13), s.TextColor(colTextFaint))
-							},
-							func() {
-								ui.Show(func() bool { return strings.TrimSpace(a.editorContent.Get()) != "" }, func() {
-									markdown.View(a.editorContent, editorMDOpts).Style(s.Width(s.Fill))
-								})
-								// Render pasted/uploaded image attachments right inside live preview!
-								ui.Show(func() bool { return len(a.editorAttachments.Get()) > 0 }, func() {
-									ui.Dynamic(func() {
-										atts := a.editorAttachments.Get()
-										var imgs []memos.Attachment
-										for _, att := range atts {
-											if att.IsImage() {
-												imgs = append(imgs, att)
-											}
-										}
-										if len(imgs) == 0 {
-											return
-										}
-										ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Children(func() {
-											for _, img := range imgs {
-												a.attachmentThumbView(img)
-											}
-										})
-									})
-								})
-							},
-						)
-					})
+				computeWidth := func() float32 {
+					if w := bodySize.Get().Width; w > 0 {
+						return w
+					}
+					w := winSize.Get().Width
+					if !a.sidebarHidden.Get() {
+						w -= a.sidebarWidth.Get()
+					}
+					if w < 320 {
+						w = 760
+					}
+					return w
+				}
+
+				initialOpts := ui.Untrack(func() arcmdeditor.Options {
+					return a.arcEditorOptions(c, ed, computeWidth())
+				})
+				arcmdeditor.View(ed, initialOpts)
+
+				// Reactively keep ArcMD's theme, accent, language, and width in sync without remounting!
+				ui.Effect(func() {
+					_ = a.accentID.Get()
+					_ = a.themeMode.Get()
+					_ = a.language.Get()
+					w := computeWidth()
+					opts := a.arcEditorOptions(c, ed, w)
+					ed.SetOptions(opts)
 				})
 			})
 		})
@@ -980,7 +1139,7 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 							s.Cursor(s.CursorPointer),
 							s.Hover(s.Background(colFlatHover)),
 						).Label(a.trFn("editor.insert")).OnClick(func() {
-							a.insertRawAtCursor(attachmentMarkdownLink(att))
+							a.insertAttachmentIntoArcEditor(att, -1)
 						}).Children(func() {
 							ui.Text(a.trFn("editor.insert")).Style(s.FontSize(10.5), s.TextColor(colTextMuted))
 						})
@@ -1209,24 +1368,5 @@ func (a *appModel) publishShortcutIcons() {
 			ui.Icon(icKeyCtrl).Style(s.Size(10.5, 10.5), s.TextColor(a.accentFG))
 		}
 		ui.Icon(icKeyReturn).Style(s.Size(11, 11), s.TextColor(a.accentFG))
-	})
-}
-
-func (a *appModel) toolbarTextBtn(label, tooltip string, fn func()) {
-	ui.ButtonBase().Style(
-		s.Height(24),
-		s.MinWidth(24),
-		s.Padding(0, 6),
-		s.Radius(6),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.TextColor(colTextMuted),
-		s.FontSize(12),
-		s.FontWeight(s.Semibold),
-		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(colFlatFace), s.TextColor(colText)),
-		s.Pressed(s.Background(colFlatPressed)),
-	).Label(tooltip).Tooltip(tooltip).OnClick(fn).Children(func() {
-		ui.Text(label)
 	})
 }

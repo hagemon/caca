@@ -6,6 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	arcmdeditor "caca/internal/arcmd/editor"
 )
 
 // Sunbeam warm-ink light/dark palette tokens.
@@ -105,6 +107,80 @@ func findAccent(id string) accentSpec {
 func (a *appModel) accentColor() s.Color { return findAccent(a.accentID.Get()).Color }
 func (a *appModel) accentFG() s.Color    { return findAccent(a.accentID.Get()).FG }
 func (a *appModel) accentSoft() s.Color  { return findAccent(a.accentID.Get()).Soft }
+
+func accentSolidColor(id string, dark bool) s.Color {
+	switch id {
+	case "sunbeam":
+		return s.Hex("#ffcc00")
+	case "cobalt":
+		if dark {
+			return s.Hex("#5e8dd6")
+		}
+		return s.Hex("#3a66b0")
+	case "iris":
+		if dark {
+			return s.Hex("#977bce")
+		}
+		return s.Hex("#6e54a3")
+	case "vermilion":
+		if dark {
+			return s.Hex("#df6b61")
+		}
+		return s.Hex("#c2483e")
+	default: // pine
+		if dark {
+			return s.Hex("#4c9277")
+		}
+		return s.Hex("#2d5e4c")
+	}
+}
+
+// arcEditorTheme derives an ArcMD ui.Theme + Page palette directly from Caca's Sunbeam tokens
+// so the embedded native editor blends seamlessly with light/dark mode and the user's accent color.
+func arcEditorTheme(accentID string, dark bool) (*ui.Theme, arcmdeditor.Page) {
+	accent := accentSolidColor(accentID, dark)
+	menuAccent := accent
+	if accentID == "sunbeam" {
+		// Ensure white menu highlight text remains crisp when Sunbeam yellow is selected.
+		menuAccent = s.Hex("#b38600")
+	}
+	if dark {
+		t := *ui.DarkTheme()
+		t.Font = "system-ui"
+		t.Background = s.Hex("#23201d")
+		t.Surface = s.Hex("#2c2824")
+		t.Text = s.Hex("#faf8f4")
+		t.TextMuted = s.Hex("#bfb9b0")
+		t.Border = s.Hex("#322e2a")
+		t.Accent = accent
+		t.AccentHover = accent.Mix(s.Hex("#ffffff"), 0.12)
+		t.AccentPressed = accent.Mix(s.Hex("#000000"), 0.15)
+		t.Selection = accent.Alpha(0.28)
+		t.Focus = accent.Alpha(0.55)
+		t.Danger = s.Hex("#ef6f5c")
+		return &t, arcmdeditor.Page{
+			MenuAccent: menuAccent,
+			Popover:    s.Hex("#2c2824"),
+		}
+	}
+	t := *ui.LightTheme()
+	t.Font = "system-ui"
+	t.Background = s.Hex("#ffffff")
+	t.Surface = s.Hex("#faf8f4")
+	t.Text = s.Hex("#161412")
+	t.TextMuted = s.Hex("#6b6661")
+	t.Border = s.Hex("#ded9d0")
+	t.Accent = accent
+	t.AccentHover = accent.Mix(s.Hex("#ffffff"), 0.12)
+	t.AccentPressed = accent.Mix(s.Hex("#000000"), 0.15)
+	t.Selection = accent.Alpha(0.18)
+	t.Focus = accent.Alpha(0.55)
+	t.Danger = s.Hex("#d43c24")
+	return &t, arcmdeditor.Page{
+		MenuAccent: menuAccent,
+		Popover:    s.Hex("#ffffff"),
+	}
+}
 
 func monoFontName() string {
 	if runtime.GOOS == "darwin" {

@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"caca/internal/ai"
+	arcmdeditor "caca/internal/arcmd/editor"
+	arcmdi18n "caca/internal/arcmd/i18n"
 	"caca/internal/backup"
 	"caca/internal/memos"
 	"caca/internal/updater"
@@ -63,8 +65,10 @@ type appModel struct {
 	lastCardDblClick time.Time
 
 	// Image bitmap cache (keyed by resolved URL).
-	imgMu    sync.Mutex
-	imgCache map[string]*ui.Bitmap
+	imgMu         sync.Mutex
+	imgCache      map[string]*ui.Bitmap
+	arcImgPending map[string]bool
+	arcImgFailed  map[string]bool
 
 	// Persistent appearance / layout signals.
 	themeMode     *ui.Signal[string]
@@ -116,22 +120,24 @@ type appModel struct {
 	memoViews    *ui.Signal[[]memos.MemoView]
 	tagStats     *ui.Signal[[]tagStat]
 
-	// Dedicated Split Markdown Editor state.
-	editorOpen        *ui.Signal[bool]
-	editorMemoName    *ui.Signal[string]
-	editorContent     *ui.Signal[string]
-	editorVisibility  *ui.Signal[string]
-	editorPinned      *ui.Signal[bool]
-	editorDate        *ui.Signal[string] // "YYYY-MM-DD" selected in editor date picker
-	editorOrigDate    *ui.Signal[string] // original date when editing an existing memo
-	editorOrigTime    time.Time          // original timestamp when editing an existing memo
-	editorAttachments *ui.Signal[[]memos.Attachment]
-	editorTagInput    *ui.Signal[string]
-	editorSaving      *ui.Signal[bool]
-	editorSavedMsg    *ui.Signal[string]
-	editorUploading   *ui.Signal[bool]
-	editorError       *ui.Signal[string]
-	editorAreaRef     *ui.TextAreaElement
+	// Dedicated ArcMD Native Markdown Editor state.
+	editorOpen         *ui.Signal[bool]
+	editorMemoName     *ui.Signal[string]
+	editorContent      *ui.Signal[string]
+	editorVisibility   *ui.Signal[string]
+	editorPinned       *ui.Signal[bool]
+	editorDate         *ui.Signal[string] // "YYYY-MM-DD" selected in editor date picker
+	editorOrigDate     *ui.Signal[string] // original date when editing an existing memo
+	editorOrigTime     time.Time          // original timestamp when editing an existing memo
+	editorAttachments  *ui.Signal[[]memos.Attachment]
+	editorTagInput     *ui.Signal[string]
+	editorSaving       *ui.Signal[bool]
+	editorSavedMsg     *ui.Signal[string]
+	editorUploading    *ui.Signal[bool]
+	editorError        *ui.Signal[string]
+	editorDocGen       *ui.Signal[uint64]
+	arcEditor          *arcmdeditor.Editor
+	arcEditorSyncedVer uint64
 
 	// Global Shortcut & Floating Quick Capture mini-window state.
 	quickShortcut          *ui.Signal[string] // empty = disabled by default
@@ -207,8 +213,20 @@ type appModel struct {
 	confirmAction   func()
 }
 
+func syncArcMDLanguage(lang string) {
+	switch lang {
+	case "zh-TW":
+		arcmdi18n.SetLanguage("zh-Hant")
+	case "en":
+		arcmdi18n.SetLanguage("en")
+	default:
+		arcmdi18n.SetLanguage("zh-Hans")
+	}
+}
+
 func newAppModel(store *memos.Store) *appModel {
 	cfg := store.Load()
+	syncArcMDLanguage(cfg.Language)
 	now := time.Now()
 	today := now.Format("2006-01-02")
 
@@ -216,6 +234,8 @@ func newAppModel(store *memos.Store) *appModel {
 		store:         store,
 		client:        memos.NewClient(cfg.ServerURL, cfg.AccessToken),
 		imgCache:      map[string]*ui.Bitmap{},
+		arcImgPending: map[string]bool{},
+		arcImgFailed:  map[string]bool{},
 		s3SyncedMemos: maps.Clone(cfg.Backup.SyncedMemos),
 		s3MemoSyncMap: maps.Clone(cfg.Backup.MemoSyncMap),
 		s3ViewSyncMap: maps.Clone(cfg.Backup.ViewSyncMap),
@@ -279,6 +299,7 @@ func newAppModel(store *memos.Store) *appModel {
 		editorSavedMsg:    ui.NewSignal(""),
 		editorUploading:   ui.NewSignal(false),
 		editorError:       ui.NewSignal(""),
+		editorDocGen:      ui.NewSignal(uint64(0)),
 
 		quickShortcut:          ui.NewSignal(strings.TrimSpace(cfg.QuickCaptureShortcut)),
 		quickShortcutRecording: ui.NewSignal(false),
@@ -448,6 +469,7 @@ func (a *appModel) setLanguage(lang string) {
 	if lang != "zh-TW" && lang != "en" {
 		lang = "zh-CN"
 	}
+	syncArcMDLanguage(lang)
 	a.language.Set(lang)
 	a.rebuildTrayMenu()
 	a.persistConfig()

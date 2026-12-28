@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -380,5 +381,105 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	}
 	if reloaded.quickShortcut.Peek() != "Cmd+Shift+M" {
 		t.Fatalf("expected quickShortcut persisted as 'Cmd+Shift+M', got %q", reloaded.quickShortcut.Peek())
+	}
+}
+
+func TestArcMDEditorIntegration(t *testing.T) {
+	store, err := memos.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newAppModel(store)
+	app.loggedIn.Set(true)
+	app.currentUser.Set(memos.User{Name: "users/1", Username: "tester", DisplayName: "Tester"})
+
+	tt := ui.NewTester(app.view, 1180, 760)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. Open existing rich Markdown memo with heading, task list, inline & block math, and tags.
+	richMD := "# 周报\n\n- [ ] 完成编辑器集成\n\n质能方程 $E = mc^2$\n\n$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$\n\n#caca #arcmd"
+	app.openEditMemoEditor(memos.Memo{
+		Name:       "memos/rich-1",
+		Content:    richMD,
+		Visibility: "PRIVATE",
+		CreateTime: time.Now().Format(time.RFC3339),
+	})
+	tt.Frame()
+
+	if app.arcEditor == nil {
+		t.Fatal("expected arcEditor instance to be created when opening editor")
+	}
+	if got := app.currentEditorMarkdown(); !strings.Contains(got, "完成编辑器集成") || !strings.Contains(got, "#arcmd") {
+		t.Fatalf("expected rich markdown content preserved in ArcMD editor, got %q", got)
+	}
+
+	// 2. Typing via ArcMD ReplaceText syncs back to editorContent via OnDocumentChange.
+	app.arcEditor.ReplaceText(nil, " 补充内容")
+	tt.Frame()
+	if got := app.editorContent.Peek(); !strings.Contains(got, "补充内容") {
+		t.Fatalf("expected editorContent synced after ArcMD edit, got %q", got)
+	}
+
+	// 3. Emoji insertion inserts into ArcMD at caret.
+	app.insertRawAtCursor("🎉")
+	tt.Frame()
+	if got := app.currentEditorMarkdown(); !strings.Contains(got, "🎉") {
+		t.Fatalf("expected emoji inserted into ArcMD editor, got %q", got)
+	}
+
+	// 4. Add & remove tags update ArcMD document cleanly.
+	app.addEditorTag("work")
+	tt.Frame()
+	if !strings.Contains(app.currentEditorMarkdown(), "#work") {
+		t.Fatalf("expected #work tag appended in ArcMD editor, got %q", app.currentEditorMarkdown())
+	}
+	app.removeEditorTag("work")
+	tt.Frame()
+	if strings.Contains(app.currentEditorMarkdown(), "#work") {
+		t.Fatalf("expected #work tag removed from ArcMD editor, got %q", app.currentEditorMarkdown())
+	}
+
+	// 5. Theme, accent, and language switches update ArcMD options reactively without panics.
+	app.setThemeMode("dark")
+	app.setAccentID("sunbeam")
+	app.setLanguage("en")
+	tt.Frame()
+	app.setThemeMode("light")
+	app.setAccentID("pine")
+	app.setLanguage("zh-CN")
+	tt.Frame()
+
+	// 6. Pasting image bytes via ArcMD callback uploads to Memos and inserts an image block inline.
+	attSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/attachments" {
+			_ = json.NewEncoder(w).Encode(memos.Attachment{
+				Name:     "attachments/arc-img-1",
+				Filename: "arc-pasted.png",
+				Type:     "image/png",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer attSrv.Close()
+	app.client = memos.NewClient(attSrv.URL, "tok")
+	app.handleArcPasteImage([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	deadline := time.Now().Add(2 * time.Second)
+	for len(app.editorAttachments.Peek()) == 0 && time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(app.editorAttachments.Peek()) != 1 {
+		t.Fatalf("expected pasted image attachment uploaded, got %d", len(app.editorAttachments.Peek()))
+	}
+	if got := app.currentEditorMarkdown(); !strings.Contains(got, "/file/attachments/arc-img-1/arc-pasted.png") {
+		t.Fatalf("expected pasted image inserted into ArcMD document, got %q", got)
+	}
+
+	app.closeEditor()
+	tt.Frame()
+	if app.arcEditor != nil {
+		t.Fatal("expected arcEditor cleared on closeEditor")
 	}
 }
