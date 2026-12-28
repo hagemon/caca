@@ -565,4 +565,16 @@ func TestCompactTodoDoneListView(t *testing.T) {
 	if app.isCompactStatusTagView() {
 		t.Fatal("expected normal tag view NOT to use compact status list")
 	}
+
+	// 3. Sorting order: #todo earliest->latest, #done latest->earliest.
+	early := memos.Memo{Name: "memos/early", Content: "Early #todo", CreateTime: "2026-12-01T08:00:00Z"}
+	late := memos.Memo{Name: "memos/late", Content: "Late #todo", CreateTime: "2026-12-28T08:00:00Z"}
+	todoSorted := sortCompactStatusMemos([]memos.Memo{late, early}, false)
+	if todoSorted[0].Name != "memos/early" || todoSorted[1].Name != "memos/late" {
+		t.Fatalf("expected #todo sorted earliest->latest, got %v, %v", todoSorted[0].Name, todoSorted[1].Name)
+	}
+	doneSorted := sortCompactStatusMemos([]memos.Memo{early, late}, true)
+	if doneSorted[0].Name != "memos/late" || doneSorted[1].Name != "memos/early" {
+		t.Fatalf("expected #done sorted latest->earliest, got %v, %v", doneSorted[0].Name, doneSorted[1].Name)
+	}
 }

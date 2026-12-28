@@ -3,7 +3,7 @@
 ## ArcMD
 
 - **Project**: [https://github.com/Ciao1019/ArcMD](https://github.com/Ciao1019/ArcMD)
-- **Usage**: Native MyGo Markdown editor, document model, TeX math layout, Mermaid renderer, and supporting UI components vendored under `internal/arcmd/`.
+- **Usage**: Native MyGo Markdown editor, document model, TeX math layout, Mermaid renderer, and supporting UI components vendored under `desktop/internal/arcmd/`.
 - **License**: MIT License
 
 ```text

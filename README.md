@@ -1,27 +1,52 @@
 # Caca
 
-Caca 是一款基于 Go + [MyGo](https://github.com/egoist/mygo) 构建的跨平台（macOS / Windows）原生 [Memos](https://usememos.com/) 桌面客户端。
+English | [简体中文](./README.zh-CN.md)
 
-## 主要特性
+Caca is a lightweight, native multi-platform client for self-hosted [Memos](https://usememos.com/) servers, designed with [Sunbeam](https://github.com/AstraFoundry/design) visual minimalism.
 
-- **简洁日历与时间线**：支持单日 / 整月快速切换、可展开的全月日历视图（状态持久化）、双击空白日期快速新建笔记。
-- **所见即所得原生 Markdown 写作页**：集成来自 [ArcMD](https://github.com/Ciao1019/ArcMD) 的原生单栏富文本 Markdown 编辑器，无需左右分栏预览，支持斜杠命令（`/`）、行内悬浮格式栏、KaTeX 数学公式、Mermaid 图表、表格、代码高亮、图片拖拽/剪贴板粘贴自动上传 Memos 附件等。
-- **全局快捷键快速笔记 & AI 任务拆解**：支持自定义系统全局快捷键唤出悬浮小窗，可选择日期、接入 OpenAI 兼容模型自动拆解日程待办（`⌘T` / `Ctrl+T`）。
-- **S3 兼容云端镜像与灾难恢复**：对象级单向增量镜像同步，内置空库保护与显式云端覆盖恢复。
-- **桌面原生细节**：支持浅色 / 深色 / 跟随系统、多款主题色、简/繁/英三语切换、自定义关闭窗口行为（macOS 菜单栏 / Dock、Windows 系统托盘）以及应用内检查更新。
+## Repository Structure
 
-## 开发与构建
+```text
+caca/
+├── desktop/                # Native macOS & Windows client (Go + MyGo)
+├── android/                # Android client (planned, Kotlin)
+├── docs/                   # Shared design mockups & documentation
+├── README.md               # English documentation
+├── README.zh-CN.md         # Simplified Chinese documentation
+└── THIRD_PARTY_LICENSES.md # Third-party open-source licenses
+```
+
+## Desktop Client Features (`desktop/`)
+
+- **Calendar & Timeline**: Split and expandable full-month calendar views (state persisted across launches), double-click empty days to create notes, soft Sunbeam hover fade transitions, and quick single-day / full-month toggling.
+- **Native Single-Pane Markdown Editor**: Powered by the [ArcMD](https://github.com/Ciao1019/ArcMD) native MyGo Markdown engine — live WYSIWYG editing with `/` slash commands, floating format toolbar, KaTeX inline & block math, Mermaid diagrams, tables, syntax-highlighted code blocks, clipboard/drag-and-drop image upload to Memos attachments, and native IME support.
+- **Compact Todo & Done Lists**: Dedicated borderless Sunbeam compact list view for `#todo` (earliest-to-latest) and `#done` (latest-to-earliest) tags with one-click status switching and hover preview icons.
+- **Global Quick Capture & AI Task Decomposition**: Optional system-wide hotkey to summon a floating mini-note window with a date picker and OpenAI/Anthropic-compatible AI task decomposition (`⌘T` / `Ctrl+T`) into dated `#todo` memos.
+- **S3-Compatible Cloud Mirror & Disaster Recovery**: One-way object-level incremental sync to S3-compatible storage (with Memos S3 auto-prefill, empty-server protection, and explicit Restore from Cloud).
+- **Native Desktop Integration**: Light / Dark / System appearance, five Sunbeam accent palettes, Simplified Chinese / Traditional Chinese / English UI, configurable close-window behavior (macOS Menu Bar / Dock / Quit, Windows Tray / Quit), and in-app GitHub Release auto-updater.
+
+## Development & Building
+
+### Desktop (`desktop/`)
 
 ```bash
-# 运行测试
+cd desktop
+
+# Run tests
 go test -count=1 ./...
 
-# 构建 macOS（.app / .dmg）与 Windows（Caca.exe + 便携 .zip）版本
+# Build macOS (.app / .dmg) and Windows (Caca.exe + portable .zip)
 ./scripts/build.sh
 ```
 
-## 致谢（Acknowledgments）
+Build outputs are written to `desktop/build/darwin-arm64/` and `desktop/build/windows-amd64/`.
 
-- **[ArcMD](https://github.com/Ciao1019/ArcMD)**（MIT License）：Caca 的笔记写作页面直接集成了 ArcMD 的原生 MyGo Markdown 编辑器引擎（`internal/arcmd/...`），包含富文本排版、所见即所得 Markdown 双向转换、KaTeX 公式渲染、Mermaid 图表、表格与原生 IME 输入支持。衷心感谢 [@Ciao1019](https://github.com/Ciao1019) 及所有 ArcMD 贡献者的卓越开源工作！完整许可协议见 [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) 与 [`internal/arcmd/LICENSE`](./internal/arcmd/LICENSE)。
-- **[MyGo](https://github.com/egoist/mygo)**：跨平台原生 Go GPU UI 框架。
-- **[Memos](https://github.com/usememos/memos)**：轻量级开源自托管笔记服务。
+### Android (`android/`)
+
+Reserved for the upcoming native Kotlin Android client.
+
+## Acknowledgments
+
+- **[ArcMD](https://github.com/Ciao1019/ArcMD)** (MIT License): Caca's desktop Markdown writing page integrates ArcMD's native MyGo rich-text Markdown editor engine (`desktop/internal/arcmd/`), providing live Markdown round-tripping, KaTeX math rendering, Mermaid diagrams, tables, and native IME handling. Huge thanks to [@Ciao1019](https://github.com/Ciao1019) and all ArcMD contributors! Full license text is included in [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) and [`desktop/internal/arcmd/LICENSE`](./desktop/internal/arcmd/LICENSE).
+- **[MyGo](https://github.com/egoist/mygo)**: Native cross-platform GPU UI framework for Go.
+- **[Memos](https://github.com/usememos/memos)**: Open-source, self-hosted note-taking service.

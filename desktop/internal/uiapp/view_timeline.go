@@ -1,7 +1,9 @@
 package uiapp
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,12 +71,54 @@ func (a *appModel) isCompactStatusTagView() bool {
 	return active == todoT || active == doneT
 }
 
+func (a *appModel) isCompactDoneTagView() bool {
+	if a.activeNav.Get() != navTag {
+		return false
+	}
+	active := memos.SanitizeTag(a.activeTag.Get())
+	doneT := memos.SanitizeTag(a.doneTag.Get())
+	if doneT == "" {
+		doneT = "done"
+	}
+	return active != "" && active == doneT
+}
+
+// sortCompactStatusMemos orders #todo items earliest-to-latest (ascending)
+// and #done items latest-to-earliest (descending).
+func sortCompactStatusMemos(list []memos.Memo, isDone bool) []memos.Memo {
+	out := slices.Clone(list)
+	slices.SortStableFunc(out, func(a, b memos.Memo) int {
+		ta, tb := a.CreatedAt(), b.CreatedAt()
+		if !ta.Equal(tb) {
+			if isDone {
+				if ta.After(tb) {
+					return -1
+				}
+				return 1
+			}
+			if ta.Before(tb) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return out
+}
+
 func (a *appModel) timelinePageView() {
 	a.memoFeedListView("feed.empty")
 }
 
 func (a *appModel) memoFeedListView(emptyKey string) {
 	compactStatus := ui.NewMemo(a.isCompactStatusTagView)
+	compactDone := ui.NewMemo(a.isCompactDoneTagView)
+	compactMemos := ui.NewMemoFunc(func() []memos.Memo {
+		if !compactStatus.Get() {
+			return nil
+		}
+		return sortCompactStatusMemos(a.memosList.Get(), compactDone.Get())
+	}, nil)
 
 	ui.ScrollView().Style(
 		s.Grow(1),
@@ -123,7 +167,7 @@ func (a *appModel) memoFeedListView(emptyKey string) {
 								ui.Show(
 									compactStatus,
 									func() {
-										ui.For(a.memosList, func(m memos.Memo) string { return m.Name }, func(initial memos.Memo) {
+										ui.For(compactMemos, func(m memos.Memo) string { return m.Name }, func(initial memos.Memo) {
 											a.compactStatusMemoRow(initial.Name)
 										})
 									},
@@ -782,13 +826,19 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 		menu.Item(a.trPeek("memo.delete")).Danger().OnClick(func() { a.confirmDeleteMemo(m) })
 	}
 
+	statusHovered := ui.NewSignal(false)
+	showDoneIcon := ui.NewMemo(func() bool {
+		// Rest: todo -> yellow circle, done -> green check.
+		// Hover: todo -> green check (preview completing), done -> yellow circle (preview reopening).
+		return isDoneMemo.Get() != statusHovered.Get()
+	})
+
 	// Quiet borderless flat row (Sunbeam proximity & flat chrome — no per-item card box!).
-	ui.Row().Group().Style(
+	ui.Column().Group().Style(
 		s.Width(s.Fill),
 		s.Radius(8),
-		s.Padding(8, 12),
-		s.Gap(10),
-		s.Align(s.Start),
+		s.Padding(7, 12),
+		s.Gap(2),
 		s.Background(colTransparent),
 		s.Hover(s.Background(colFlatFace)),
 		stCalFade,
@@ -800,201 +850,205 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 			}
 		}
 	}).Children(func() {
-		// Leading quick status toggle (todo <-> done) aligned with the title baseline.
-		ui.ButtonBase().Style(
-			s.Size(20, 20),
-			s.MarginTop(1),
-			s.Radius(6),
-			s.Shrink(0),
+		// Row 1: Leading status icon + Pin + Title | Hover actions + Right-aligned Time (all vertically centered!).
+		ui.Row().Style(
+			s.Width(s.Fill),
 			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Cursor(s.CursorPointer),
-			stCalFade,
-			s.Dynamic(func() s.Attr {
-				if isDoneMemo.Get() {
-					return s.Of(
-						s.TextColor(colStatusDone),
-						s.Hover(s.Background(colStatusTodoBG), s.TextColor(colStatusTodo)),
-					)
-				}
-				return s.Of(
-					s.TextColor(colStatusTodo),
-					s.Hover(s.Background(colStatusDoneBG), s.TextColor(colStatusDone)),
-				)
-			}),
-		).
-			Label(func() string {
-				if isDoneMemo.Get() {
-					return a.tr("memo.todo")
-				}
-				return a.tr("memo.done")
-			}).
-			Tooltip(func() string {
-				if isDoneMemo.Get() {
-					return a.tr("memo.todo")
-				}
-				return a.tr("memo.done")
-			}).
-			OnClick(func() {
-				if m := peekMemo(); m.Name != "" {
-					if isDoneMemo.Peek() {
-						a.toggleMemoStatus(m, "todo")
-					} else {
-						a.toggleMemoStatus(m, "done")
-					}
-				}
-			}).
-			Children(func() {
-				ui.Show(
-					isDoneMemo,
-					func() { ui.Icon(icCheckCircle).Style(s.Size(15, 15)) },
-					func() { ui.Icon(icTodoCircle).Style(s.Size(15, 15)) },
-				)
-			})
-
-		// Right content stack: Row 1 (Left Title | Right Actions + Time), Row 2 (Below Body).
-		ui.Column().Style(
-			s.Grow(1),
-			s.MinWidth(0),
-			s.Gap(3),
+			s.Gap(8),
 		).Children(func() {
-			// Row 1: Left Title + Pin | Spacer | Hover Actions + Right Time
-			ui.Row().Style(
-				s.Width(s.Fill),
+			// Leading quick status toggle (todo <-> done): swaps both color AND icon on hover!
+			ui.ButtonBase().Style(
+				s.Size(22, 22),
+				s.Radius(6),
+				s.Shrink(0),
 				s.Align(s.Center),
-				s.Gap(8),
-			).Children(func() {
-				ui.Show(func() bool { return rowData.Get().Pinned }, func() {
-					ui.Icon(icPin).Style(s.Size(11.5, 11.5), s.TextColor(a.accentColor), s.Shrink(0))
+				s.Justify(s.Center),
+				s.Cursor(s.CursorPointer),
+				stCalFade,
+				s.Dynamic(func() s.Attr {
+					hov := statusHovered.Get()
+					if showDoneIcon.Get() {
+						if hov {
+							return s.Of(s.Background(colStatusDoneBG), s.TextColor(colStatusDone))
+						}
+						return s.Of(s.Background(colTransparent), s.TextColor(colStatusDone))
+					}
+					if hov {
+						return s.Of(s.Background(colStatusTodoBG), s.TextColor(colStatusTodo))
+					}
+					return s.Of(s.Background(colTransparent), s.TextColor(colStatusTodo))
+				}),
+			).
+				Label(func() string {
+					if isDoneMemo.Get() {
+						return a.tr("memo.todo")
+					}
+					return a.tr("memo.done")
+				}).
+				Tooltip(func() string {
+					if isDoneMemo.Get() {
+						return a.tr("memo.todo")
+					}
+					return a.tr("memo.done")
+				}).
+				OnHover(statusHovered.Set).
+				OnClick(func() {
+					if m := peekMemo(); m.Name != "" {
+						if isDoneMemo.Peek() {
+							a.toggleMemoStatus(m, "todo")
+						} else {
+							a.toggleMemoStatus(m, "done")
+						}
+					}
+				}).
+				Children(func() {
+					ui.Show(
+						showDoneIcon,
+						func() { ui.Icon(icCheckCircle).Style(s.Size(15, 15)) },
+						func() { ui.Icon(icTodoCircle).Style(s.Size(15, 15)) },
+					)
 				})
 
-				ui.Text(func() string { return rowData.Get().Title }).Style(
-					s.Grow(1),
-					s.MinWidth(0),
-					s.FontSize(13.5),
-					s.FontWeight(s.Medium),
-					s.SingleLine(true),
+			ui.Show(func() bool { return rowData.Get().Pinned }, func() {
+				ui.Icon(icPin).Style(s.Size(11.5, 11.5), s.TextColor(a.accentColor), s.Shrink(0))
+			})
+
+			ui.Text(func() string { return rowData.Get().Title }).Style(
+				s.Grow(1),
+				s.MinWidth(0),
+				s.FontSize(13.5),
+				s.FontWeight(s.Medium),
+				s.SingleLine(true),
+				s.Dynamic(func() s.Attr {
+					if isDoneMemo.Get() {
+						return s.TextColor(colTextMuted)
+					}
+					return s.TextColor(colText)
+				}),
+			)
+
+			// Hover actions (fade in gently beside timestamp).
+			ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
+				ui.ButtonBase().Style(
+					stIconBtnSm,
+					stCalFade,
 					s.Dynamic(func() s.Attr {
-						if isDoneMemo.Get() {
-							return s.TextColor(colTextMuted)
+						if menuOpen.Get() {
+							return s.Opacity(1)
 						}
-						return s.TextColor(colText)
+						return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
 					}),
-				)
+				).
+					Label(a.trFn("memo.edit")).
+					Tooltip(a.trFn("memo.edit")).
+					OnClick(func() {
+						if m := peekMemo(); m.Name != "" {
+							a.openEditMemoEditor(m)
+						}
+					}).
+					Children(func() { ui.Icon(icEdit).Style(s.Size(12.5, 12.5)) })
 
-				// Hover actions (fade in gently beside timestamp).
-				ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
-					ui.ButtonBase().Style(
-						stIconBtnSm,
-						stCalFade,
-						s.Dynamic(func() s.Attr {
-							if menuOpen.Get() {
-								return s.Opacity(1)
-							}
-							return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
-						}),
-					).
-						Label(a.trFn("memo.edit")).
-						Tooltip(a.trFn("memo.edit")).
-						OnClick(func() {
-							if m := peekMemo(); m.Name != "" {
-								a.openEditMemoEditor(m)
-							}
-						}).
-						Children(func() { ui.Icon(icEdit).Style(s.Size(12.5, 12.5)) })
+				ui.ButtonBase().Style(
+					stIconBtnSm,
+					stCalFade,
+					s.Dynamic(func() s.Attr {
+						if menuOpen.Get() {
+							return s.Of(s.Opacity(1), s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)))
+						}
+						return s.Of(
+							s.Opacity(0),
+							s.GroupHover(s.Opacity(1)),
+							s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
+						)
+					}),
+				).
+					Label(a.trFn("memo.delete")).
+					Tooltip(a.trFn("memo.delete")).
+					OnClick(func() {
+						if m := peekMemo(); m.Name != "" {
+							a.confirmDeleteMemo(m)
+						}
+					}).
+					Children(func() { ui.Icon(icTrash).Style(s.Size(12.5, 12.5)) })
 
-					ui.ButtonBase().Style(
-						stIconBtnSm,
-						stCalFade,
-						s.Dynamic(func() s.Attr {
-							if menuOpen.Get() {
-								return s.Of(s.Opacity(1), s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)))
-							}
-							return s.Of(
-								s.Opacity(0),
-								s.GroupHover(s.Opacity(1)),
-								s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
-							)
-						}),
-					).
-						Label(a.trFn("memo.delete")).
-						Tooltip(a.trFn("memo.delete")).
-						OnClick(func() {
-							if m := peekMemo(); m.Name != "" {
-								a.confirmDeleteMemo(m)
-							}
-						}).
-						Children(func() { ui.Icon(icTrash).Style(s.Size(12.5, 12.5)) })
+				ui.ButtonBase().Style(
+					stIconBtnSm,
+					stCalFade,
+					s.Dynamic(func() s.Attr {
+						if menuOpen.Get() {
+							return s.Opacity(1)
+						}
+						return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+					}),
+				).
+					Label(a.trFn("memo.more")).
+					PopoverMenuButton(buildRowMenu, ui.PopoverMenuButtonOptions{
+						Placement: ui.Placement{Align: s.End, Offset: 4},
+						Open:      menuOpen,
+					}).
+					Children(func() { ui.Icon(icMore).Style(s.Size(12.5, 12.5)) })
+			})
 
-					ui.ButtonBase().Style(
-						stIconBtnSm,
-						stCalFade,
-						s.Dynamic(func() s.Attr {
-							if menuOpen.Get() {
-								return s.Opacity(1)
-							}
-							return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
-						}),
-					).
-						Label(a.trFn("memo.more")).
-						PopoverMenuButton(buildRowMenu, ui.PopoverMenuButtonOptions{
-							Placement: ui.Placement{Align: s.End, Offset: 4},
-							Open:      menuOpen,
-						}).
-						Children(func() { ui.Icon(icMore).Style(s.Size(12.5, 12.5)) })
+			// Right-aligned tabular time label.
+			ui.Text(func() string { return rowData.Get().TimeLabel }).Style(
+				s.Font(colMonoFont),
+				s.FontSize(11.5),
+				s.TextColor(colTextFaint),
+				s.SingleLine(true),
+				s.Shrink(0),
+			)
+		})
+
+		// Row 2+: Body preview & subtle extra metadata indented 30px (22px icon + 8px gap) to align cleanly with Title.
+		ui.Show(func() bool {
+			d := rowData.Get()
+			return d.Body != "" || len(d.ExtraTags) > 0 || d.AttCount > 0
+		}, func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.PaddingLeft(30),
+				s.Gap(3),
+			).Children(func() {
+				ui.Show(func() bool { return rowData.Get().Body != "" }, func() {
+					ui.Text(func() string { return rowData.Get().Body }).Style(
+						s.Width(s.Fill),
+						s.FontSize(12.5),
+						s.LineHeight(1.45),
+						s.TextColor(colTextMuted),
+					)
 				})
 
-				// Right-aligned tabular time label.
-				ui.Text(func() string { return rowData.Get().TimeLabel }).Style(
-					s.Font(colMonoFont),
-					s.FontSize(11.5),
-					s.TextColor(colTextFaint),
-					s.SingleLine(true),
-					s.Shrink(0),
-				)
-			})
-
-			// Row 2: Compact body preview below title (only shown when multi-line content exists).
-			ui.Show(func() bool { return rowData.Get().Body != "" }, func() {
-				ui.Text(func() string { return rowData.Get().Body }).Style(
-					s.Width(s.Fill),
-					s.FontSize(12.5),
-					s.LineHeight(1.45),
-					s.TextColor(colTextMuted),
-				)
-			})
-
-			// Subtle metadata line only when extra non-status tags or attachments exist.
-			ui.Show(func() bool {
-				d := rowData.Get()
-				return len(d.ExtraTags) > 0 || d.AttCount > 0
-			}, func() {
-				ui.Dynamic(func() {
+				ui.Show(func() bool {
 					d := rowData.Get()
-					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(6), s.PaddingTop(1)).Children(func() {
-						for _, t := range d.ExtraTags {
-							tagName := t
-							ui.ButtonBase().Style(
-								s.Height(19),
-								s.Padding(0, 6),
-								s.Radius(9),
-								s.Background(colFlatFace),
-								s.Align(s.Center),
-								s.Cursor(s.CursorPointer),
-								s.Hover(s.Background(colFlatHover)),
-								stCalFade,
-							).Label("#" + tagName).OnClick(func() {
-								a.selectTag(tagName)
-							}).Children(func() {
-								ui.Text("#" + tagName).Style(s.FontSize(11), s.TextColor(colTextFaint))
-							})
-						}
-						if d.AttCount > 0 {
-							ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
-								ui.Icon(icPaperclip).Style(s.Size(11, 11), s.TextColor(colTextFaint))
-								ui.Text(fmt.Sprintf("%d", d.AttCount)).Style(s.FontSize(11), s.TextColor(colTextFaint))
-							})
-						}
+					return len(d.ExtraTags) > 0 || d.AttCount > 0
+				}, func() {
+					ui.Dynamic(func() {
+						d := rowData.Get()
+						ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(6), s.PaddingTop(1)).Children(func() {
+							for _, t := range d.ExtraTags {
+								tagName := t
+								ui.ButtonBase().Style(
+									s.Height(19),
+									s.Padding(0, 6),
+									s.Radius(9),
+									s.Background(colFlatFace),
+									s.Align(s.Center),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(colFlatHover)),
+									stCalFade,
+								).Label("#" + tagName).OnClick(func() {
+									a.selectTag(tagName)
+								}).Children(func() {
+									ui.Text("#" + tagName).Style(s.FontSize(11), s.TextColor(colTextFaint))
+								})
+							}
+							if d.AttCount > 0 {
+								ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
+									ui.Icon(icPaperclip).Style(s.Size(11, 11), s.TextColor(colTextFaint))
+									ui.Text(fmt.Sprintf("%d", d.AttCount)).Style(s.FontSize(11), s.TextColor(colTextFaint))
+								})
+							}
+						})
 					})
 				})
 			})
