@@ -424,7 +424,7 @@ func (a *appModel) quickCaptureView() {
 			} else {
 				// Windows: dot-matrix Caca icon on FAR LEFT, compact date picker next to it, close button on FAR RIGHT.
 				if bmp := getLogoBitmap(); bmp != nil {
-					ui.Image(bmp).Style(s.Size(20, 20), s.Radius(5), s.Shrink(0))
+					ui.Image(bmp).Style(s.Size(22, 22), s.Radius(5), s.Shrink(0))
 				}
 				a.datePickerView(a.quickDate, true, s.Start)
 				ui.Spacer()

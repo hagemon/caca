@@ -47,9 +47,9 @@ func (a *appModel) sidebarView(progress *ui.Animated) {
 			).Children(func() {
 				if runtime.GOOS != "darwin" {
 					if bmp := getLogoBitmap(); bmp != nil {
-						ui.Image(bmp).Style(s.Size(18, 18), s.Radius(4), s.Shrink(0))
+						ui.Image(bmp).Style(s.Size(22, 22), s.Radius(5), s.Shrink(0))
 					}
-					ui.Text("Caca").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(colText))
+					ui.Text("Caca").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(colText))
 				}
 				ui.Spacer()
 				ui.ButtonBase().Style(stIconBtn).

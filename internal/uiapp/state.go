@@ -1292,6 +1292,8 @@ func (a *appModel) syncTrayVisibility() {
 	if runtime.GOOS == "darwin" && len(trayTemplatePNG) > 0 {
 		trayIcon = trayTemplatePNG
 		isTemplate = true
+	} else if runtime.GOOS != "darwin" && len(trayWindowsPNG) > 0 {
+		trayIcon = trayWindowsPNG
 	}
 
 	tr, err := mygo.NewTray(mygo.TrayOptions{

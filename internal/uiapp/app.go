@@ -22,12 +22,14 @@ type Assets struct {
 	Version         string
 	LogoPNG         []byte
 	TrayTemplatePNG []byte
+	TrayWindowsPNG  []byte
 }
 
 var (
 	appVersion      = "0.1.0"
 	logoPNG         []byte
 	trayTemplatePNG []byte
+	trayWindowsPNG  []byte
 )
 
 func applyAssets(assets Assets) {
@@ -39,6 +41,9 @@ func applyAssets(assets Assets) {
 	}
 	if len(assets.TrayTemplatePNG) > 0 {
 		trayTemplatePNG = assets.TrayTemplatePNG
+	}
+	if len(assets.TrayWindowsPNG) > 0 {
+		trayWindowsPNG = assets.TrayWindowsPNG
 	}
 }
 

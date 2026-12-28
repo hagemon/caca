@@ -17,6 +17,9 @@ var logoPNG []byte
 //go:embed assets/tray-template.png
 var trayTemplatePNG []byte
 
+//go:embed assets/tray-windows.png
+var trayWindowsPNG []byte
+
 func embeddedAssets() uiapp.Assets {
 	version := "0.1.0"
 	var manifest struct {
@@ -31,5 +34,6 @@ func embeddedAssets() uiapp.Assets {
 		Version:         version,
 		LogoPNG:         logoPNG,
 		TrayTemplatePNG: trayTemplatePNG,
+		TrayWindowsPNG:  trayWindowsPNG,
 	}
 }
