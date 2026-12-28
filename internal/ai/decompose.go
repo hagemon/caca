@@ -16,25 +16,26 @@ import (
 
 // DecomposedTask represents a single actionable todo memo parsed from free-form text.
 type DecomposedTask struct {
-	Date    string   `json:"date"`    // YYYY-MM-DD
-	Content string   `json:"content"` // clean task description (without duplicate #todo)
-	Tags    []string `json:"tags,omitempty"`
+	Date    string `json:"date"`    // YYYY-MM-DD
+	Content string `json:"content"` // clean task description (without any #tags)
 }
 
-// FormattedMarkdown returns the final memo content containing the configured todo tag and extra tags.
+// FormattedMarkdown returns the final memo content containing ONLY the configured todo tag.
 func (t DecomposedTask) FormattedMarkdown(todoTag string) string {
-	body := strings.TrimSpace(t.Content)
+	body := stripAllTags(t.Content)
 	tag := memos.SanitizeTag(todoTag)
 	if tag == "" {
 		tag = "todo"
 	}
-	body = memos.AppendTag(body, tag)
-	for _, raw := range t.Tags {
-		if extra := memos.SanitizeTag(raw); extra != "" && extra != tag {
-			body = memos.AppendTag(body, extra)
-		}
+	return memos.AppendTag(body, tag)
+}
+
+func stripAllTags(content string) string {
+	cleaned := strings.TrimSpace(content)
+	for _, tag := range memos.ExtractTags(cleaned) {
+		cleaned = memos.RemoveTag(cleaned, tag)
 	}
-	return body
+	return strings.TrimSpace(cleaned)
 }
 
 // TestConnection verifies the configured endpoint, model, and API key with a minimal request.
@@ -71,10 +72,9 @@ Given the user's free-form note, extract and decompose it into concrete, indepen
 Rules:
 1. Resolve relative dates ("今天/today", "明天/tomorrow", "后天", "周五/Friday", "下周一", "1月5日", etc.) strictly relative to the reference date %s.
 2. If a task has no specific date mentioned, assign it to %s.
-3. Keep each task's "content" concise, clear, and written in the same language as the user's input. Do NOT include "#%s" in content (it will be added automatically).
-4. Optional "tags" array may contain 0-2 short relevant topic tags (without leading #).
-5. Return ONLY a valid JSON array with no extra prose or explanation, formatted exactly as:
-[{"date":"YYYY-MM-DD","content":"...","tags":["..."]}]`, baseDate, weekday, baseDate, baseDate, todoTag)
+3. Keep each task's "content" concise, clear, and written in the same language as the user's input. Do NOT include any hashtags or #tags (not even "#%s"); the todo tag will be added automatically.
+4. Return ONLY a valid JSON array with no extra prose or explanation, formatted exactly as:
+[{"date":"YYYY-MM-DD","content":"..."}]`, baseDate, weekday, baseDate, baseDate, todoTag)
 
 	raw, err := chatComplete(ctx, cfg, systemPrompt, inputText)
 	if err != nil {
@@ -257,7 +257,7 @@ func parseDecomposedJSON(raw, fallbackDate string) ([]DecomposedTask, error) {
 
 	cleaned := make([]DecomposedTask, 0, len(tasks))
 	for _, item := range tasks {
-		content := strings.TrimSpace(item.Content)
+		content := stripAllTags(item.Content)
 		if content == "" {
 			continue
 		}
@@ -268,7 +268,6 @@ func parseDecomposedJSON(raw, fallbackDate string) ([]DecomposedTask, error) {
 		cleaned = append(cleaned, DecomposedTask{
 			Date:    dateStr,
 			Content: content,
-			Tags:    item.Tags,
 		})
 	}
 	return cleaned, nil

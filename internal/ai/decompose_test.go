@@ -25,7 +25,7 @@ func TestDecomposeTasksOpenAICompat(t *testing.T) {
 			"choices": []map[string]any{
 				{
 					"message": map[string]any{
-						"content": "```json\n[\n  {\"date\":\"2026-12-29\",\"content\":\"写年度总结\",\"tags\":[\"工作\"]},\n  {\"date\":\"2026-12-30\",\"content\":\"带鹦鹉体检\",\"tags\":[\"生活\"]}\n]\n```",
+						"content": "```json\n[\n  {\"date\":\"2026-12-29\",\"content\":\"写年度总结 #工作\",\"tags\":[\"工作\",\"汇报\"]},\n  {\"date\":\"2026-12-30\",\"content\":\"带鹦鹉体检\",\"tags\":[\"生活\"]}\n]\n```",
 					},
 				},
 			},
@@ -46,10 +46,14 @@ func TestDecomposeTasksOpenAICompat(t *testing.T) {
 	if len(tasks) != 2 {
 		t.Fatalf("expected 2 tasks, got %d", len(tasks))
 	}
-	if tasks[0].Date != "2026-12-29" || !strings.Contains(tasks[0].FormattedMarkdown("todo"), "#todo") || !strings.Contains(tasks[0].FormattedMarkdown("todo"), "#工作") {
-		t.Fatalf("unexpected task[0]: %+v -> %q", tasks[0], tasks[0].FormattedMarkdown("todo"))
+	got0 := tasks[0].FormattedMarkdown("todo")
+	tags0 := memos.ExtractTags(got0)
+	if tasks[0].Date != "2026-12-29" || len(tags0) != 1 || tags0[0] != "todo" || strings.Contains(got0, "#工作") || strings.Contains(got0, "#汇报") {
+		t.Fatalf("expected ONLY #todo tag on task[0], got %+v -> %q (tags=%v)", tasks[0], got0, tags0)
 	}
-	if tasks[1].Date != "2026-12-30" {
-		t.Fatalf("unexpected task[1]: %+v", tasks[1])
+	got1 := tasks[1].FormattedMarkdown("todo")
+	tags1 := memos.ExtractTags(got1)
+	if tasks[1].Date != "2026-12-30" || len(tags1) != 1 || tags1[0] != "todo" {
+		t.Fatalf("expected ONLY #todo tag on task[1], got %+v -> %q (tags=%v)", tasks[1], got1, tags1)
 	}
 }
