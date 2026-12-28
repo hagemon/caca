@@ -69,9 +69,9 @@ func (e *Editor) layoutHeader(o Options) float32 {
 		return sectionInsetY
 	}
 	if e.hideHeader {
-		top := float32(4)
+		top := float32(24)
 		if e.headerSlotH > 0 {
-			top = e.headerSlotH + 10
+			top = e.headerSlotH + 16
 		}
 		h.titleTop = top
 		return top

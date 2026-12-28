@@ -11,18 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"caca/internal/arcmd/bookdoc"
 	"caca/internal/arcmd/canvasinput"
-	"caca/internal/arcmd/database"
-	"caca/internal/arcmd/dbview"
 	"caca/internal/arcmd/document"
 	"caca/internal/arcmd/i18n"
 	"caca/internal/arcmd/mermaid"
-	"caca/internal/arcmd/pdfdoc"
 	"caca/internal/arcmd/tex"
 	"caca/internal/arcmd/textlayout"
 	"caca/internal/arcmd/uiscroll"
-	"caca/internal/arcmd/whiteboard"
 	"caca/internal/arcmd/wiki"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -352,12 +347,12 @@ type Editor struct {
 	boardSyncs               map[string]boardSync
 	boardScenes              map[string]boardSceneCache
 	embedBoards              map[string]embedBoardCache
-	loadWhiteboard           func(string) (*whiteboard.Scene, uint64, error)
-	createWhiteboard         func(*whiteboard.Scene) (string, error)
-	saveWhiteboard           func(string, *whiteboard.Scene, uint64) uint64
+	loadWhiteboard           func(string) (any, uint64, error)
+	createWhiteboard         func(any) (string, error)
+	saveWhiteboard           func(string, any, uint64) uint64
 	whiteboardLocked         func(string) bool
 	openWhiteboard           func(string, bool)
-	saveBlockAsWhiteboard    func(string, *whiteboard.Scene)
+	saveBlockAsWhiteboard    func(string, any)
 	boardWikiSuggest         func(string) []string
 	openWikiSplit            func(string, bool)
 	pdfBrowsing, laidPDF     string
@@ -371,7 +366,7 @@ type Editor struct {
 	pdfs                       map[string]*PDFViewer
 	pdfEmbedRev                map[string]uint64
 	embedPDFs                  map[string]embedPDFCache
-	loadPDF                    func(string) (*pdfdoc.Document, uint64, error)
+	loadPDF                    func(string) (any, uint64, error)
 	openPDF                    func(string, bool)
 	attachPDF                  func()
 	bookBrowsing, laidBook     string
@@ -385,7 +380,7 @@ type Editor struct {
 	bookEmbedRev        map[string]uint64
 	embedBooks          map[string]embedBookCache
 	databaseSnapshots   map[string]databaseResourceState
-	loadBook            func(string) (*bookdoc.Document, uint64, error)
+	loadBook            func(string) (any, uint64, error)
 	openBook            func(string, bool)
 	openBookInBrowser   func(string)
 	loadBookExternalImg func(string, string) ImageResource
@@ -394,13 +389,13 @@ type Editor struct {
 	attachEPUB          func()
 	dbHeights           map[string]float32
 
-	dbStates                    map[string]*dbview.State
+	dbStates                    map[string]any
 	dbSyncedView                map[string]string
 	dbPickerOpen                bool
 	dbPickerQuery               string
-	loadDatabase                func(string) (*database.Store, dbview.Options, uint64, error)
+	loadDatabase                func(string) (any, any, uint64, error)
 	openDatabase                func(string, string, bool)
-	listDatabases               func() []database.SpaceDBInfo
+	listDatabases               func() []any
 	createDatabase              func(string) (string, string, string, error)
 	databaseSnapshot            func(string, string) string
 	createCard                  func(text, imageURL, blockID string)
@@ -561,19 +556,19 @@ type row struct {
 	mermaidErr   string
 	mermaidError *textlayout.TextLayout
 
-	boardScene *whiteboard.Scene
+	boardScene any
 	boardRect  ui.Rect
 	boardErr   string
 	boardError *textlayout.TextLayout
 
-	pdfDoc   *pdfdoc.Document
+	pdfDoc   any
 	pdfRect  ui.Rect
 	pdfErr   string
 	pdfError *textlayout.TextLayout
 	dbRect   ui.Rect
 	dbPrint  *databasePrintTable // Set while printing only.
 
-	bookDoc   *bookdoc.Document
+	bookDoc   any
 	bookRect  ui.Rect
 	bookErr   string
 	bookError *textlayout.TextLayout
@@ -1103,19 +1098,19 @@ type Options struct {
 	// Whiteboard integration callbacks. SaveWhiteboard gets the revision of the
 	// board that scene was drawn on, and returns the new one, or 0 if scene is
 	// not saved, which the user is told.
-	LoadWhiteboard        func(url string) (*whiteboard.Scene, uint64, error)
+	LoadWhiteboard        func(url string) (any, uint64, error)
 	WhiteboardLocked      func(url string) bool // whether it is locked, which the user is told
-	CreateWhiteboard      func(scene *whiteboard.Scene) (url string, err error)
-	SaveWhiteboard        func(url string, scene *whiteboard.Scene, base uint64) uint64
+	CreateWhiteboard      func(scene any) (url string, err error)
+	SaveWhiteboard        func(url string, scene any, base uint64) uint64
 	OpenWhiteboard        func(url string, split bool)
-	SaveBlockAsWhiteboard func(blockID string, scene *whiteboard.Scene)
+	SaveBlockAsWhiteboard func(blockID string, scene any)
 	BoardWikiSuggest      func(query string) []string
 	OpenWikiSplit         func(name string, split bool)
-	UserWhiteboardLib     func() []whiteboard.LibraryItem
-	SaveWhiteboardLib     func([]whiteboard.LibraryItem)
-	ImportWhiteboardLib   func(onLoad func([]whiteboard.LibraryItem))
+	UserWhiteboardLib     func() []any
+	SaveWhiteboardLib     func([]any)
+	ImportWhiteboardLib   func(onLoad func([]any))
 	// PDF embed integration callbacks.
-	LoadPDF           func(url string) (*pdfdoc.Document, uint64, error)
+	LoadPDF           func(url string) (any, uint64, error)
 	LoadNoteSection   func(ref string) (NoteSection, error)
 	OpenNoteSection   func(ref string)
 	RevealNoteSection func(ref string)
@@ -1123,7 +1118,7 @@ type Options struct {
 	AttachPDF         func()
 	AsyncPDF          bool
 	// HTML / EPUB embed integration callbacks.
-	LoadBook            func(url string) (*bookdoc.Document, uint64, error)
+	LoadBook            func(url string) (any, uint64, error)
 	OpenBook            func(url string, split bool)
 	OpenBookInBrowser   func(url string)
 	LoadBookExternalImg func(bookURL, imgSrc string) ImageResource
@@ -1142,9 +1137,9 @@ type Options struct {
 	Phone         bool
 	ShowWordBadge bool
 	// Database Linked View embed integration callbacks.
-	LoadDatabase     func(target string) (*database.Store, dbview.Options, uint64, error)
+	LoadDatabase     func(target string) (any, any, uint64, error)
 	OpenDatabase     func(target, viewID string, split bool)
-	ListDatabases    func() []database.SpaceDBInfo
+	ListDatabases    func() []any
 	CreateDatabase   func(title string) (targetRel, viewID, snapshotMD string, err error)
 	DatabaseSnapshot func(target, viewID string) string
 	// Knowledge Card integration callbacks.

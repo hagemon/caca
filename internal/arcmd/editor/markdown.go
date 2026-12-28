@@ -13,7 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"caca/internal/arcmd/database"
 	"caca/internal/arcmd/document"
 	"caca/internal/arcmd/wiki"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -60,21 +59,6 @@ func ImportMarkdown(source string) *document.Document {
 	doc := parseMarkdownSource(source).doc
 	doc.RestoreLegacyChapterHeadings()
 	return doc
-}
-
-// ExtractMarkdownText extracts plain block text and the page icon for search
-// indexing without building a Markdown AST, allocating unique block IDs, or
-// retaining ImportSource.
-func ExtractMarkdownText(source string) (text, icon string) {
-	text, icon, _ = ExtractMarkdownWithLinks(source, nil)
-	return text, icon
-}
-
-// ExtractMarkdownTextAndCodeSpans extracts plain block text, the page icon, and
-// sorted [start, end) byte intervals covering code blocks, math blocks, inline
-// code spans, and <pre>/<code>/<kbd> elements.
-func ExtractMarkdownTextAndCodeSpans(source string) (text, icon string, codeSpans [][2]int) {
-	return ExtractMarkdownWithLinks(source, nil)
 }
 
 type rawSpan struct {
@@ -1014,19 +998,24 @@ func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, c
 	}
 	userFM = strings.TrimRight(strings.Join(kept, "\n"), "\r\n")
 	if strings.Contains(userFM, document.HeadingNumberingKey) || strings.Contains(userFM, document.ListNumberingKey) {
-		metadata, _, _, _ := database.SplitFrontmatter("---\n" + userFM + "\n---")
-		var hasHeadings, hasLists bool
-		headingNumbering, hasHeadings = metadata.Bool(document.HeadingNumberingKey)
-		listNumbering, hasLists = metadata.Bool(document.ListNumberingKey)
-		if hasHeadings {
-			metadata.DeleteKeepingComments(document.HeadingNumberingKey)
+		var cleanFM []string
+		for _, line := range strings.Split(userFM, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if k, v, ok := strings.Cut(trimmed, ":"); ok {
+				key := strings.TrimSpace(k)
+				val := strings.ToLower(strings.TrimSpace(v))
+				if key == document.HeadingNumberingKey && (val == "true" || val == "false") {
+					headingNumbering = val == "true"
+					continue
+				}
+				if key == document.ListNumberingKey && (val == "true" || val == "false") {
+					listNumbering = val == "true"
+					continue
+				}
+			}
+			cleanFM = append(cleanFM, line)
 		}
-		if hasLists {
-			metadata.DeleteKeepingComments(document.ListNumberingKey)
-		}
-		if hasHeadings || hasLists {
-			userFM = metadata.Format()
-		}
+		userFM = strings.TrimRight(strings.Join(cleanFM, "\n"), "\r\n")
 	}
 	return body, rawFM, userFM, icon, cover, coverY, goal, headingNumbering, listNumbering
 }
@@ -1093,20 +1082,16 @@ func exportFrontmatter(doc *document.Document) string {
 // Only the reserved entry is owned by the numbering command. Updating the
 // original mapping keeps unrelated page settings and user metadata verbatim.
 func updateNumberingMarkdown(source, key string, enabled bool) string {
-	if enabled && (strings.HasPrefix(source, "\n") || strings.HasPrefix(source, "\r\n")) {
-		// Reserve the blank separator consumed by SplitFrontmatter, so removing
-		// this new frontmatter later restores all the body's leading blank lines.
-		source = source[:strings.IndexByte(source, '\n')+1] + source
+	if !enabled {
+		return source
 	}
-	return database.ApplyFrontmatter(source, func(fm *database.FrontmatterDoc) {
-		if _, valid := fm.Bool(key); !enabled && !valid {
-			return // Preserve an unrecognized value until numbering is enabled.
-		}
-		fm.DeleteKeepingComments(key)
-		if enabled {
-			fm.Set(key, database.FMValue{Kind: database.FMBool, Bool: true})
-		}
-	})
+	if strings.TrimSpace(source) == "" {
+		return "---\n" + key + ": true\n---"
+	}
+	if idx := strings.LastIndex(source, "\n---"); idx >= 0 {
+		return source[:idx] + "\n" + key + ": true" + source[idx:]
+	}
+	return source
 }
 
 func parseMarkdownImageAlt(alt string) (string, float32) {

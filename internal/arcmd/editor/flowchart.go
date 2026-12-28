@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"caca/internal/arcmd/mermaid"
-	"caca/internal/arcmd/pdf"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -355,42 +354,4 @@ func flowLabelInk(diag *mermaid.Diagram, lb *mermaid.LabelOp, t *ui.Theme, pg *P
 		return ink
 	}
 	return ink.Alpha(1 - .62*focus.amount)
-}
-
-// exportFlowchart writes a flowchart without its labels to a PDF page. px and py
-// place diagram coordinates on it, and sc scales lengths.
-func exportFlowchart(vp *pdf.VectorPage, diag *mermaid.Diagram, px, py func(float32) float64, sc float64, t *ui.Theme, pg *Page) {
-	for i := range diag.Ops {
-		op := &diag.Ops[i]
-		if op.Repeat {
-			continue
-		}
-		fill := pdfRGBA(applyDrawOpAlpha(flowInk(op.Fill, t, pg), op.Alpha))
-		stroke := pdfRGBA(applyDrawOpAlpha(flowInk(op.Stroke, t, pg), op.Alpha))
-		width := float64(op.Width) * sc
-		if op.Verbs == nil {
-			x, y := px(op.X), py(op.Y)
-			w, h, radius := px(op.X+op.W)-x, py(op.Y+op.H)-y, float64(op.Radius)*sc
-			vp.FillRect(x, y, w, h, radius, fill)
-			if width > 0 {
-				vp.StrokeRect(x, y, w, h, radius, width, stroke, op.Dash)
-			}
-			continue
-		}
-		segs := make([]pdf.PathSegment, 0, len(op.Verbs))
-		for _, v := range op.Verbs {
-			seg := pdf.PathSegment{X0: px(v.P[0][0]), Y0: py(v.P[0][1])}
-			switch v.Op {
-			case 'L':
-				seg.Op = 1
-			case 'C':
-				seg.Op = 3
-				seg.X1, seg.Y1, seg.X2, seg.Y2 = px(v.P[1][0]), py(v.P[1][1]), px(v.P[2][0]), py(v.P[2][1])
-			case 'Z':
-				seg = pdf.PathSegment{Op: 4}
-			}
-			segs = append(segs, seg)
-		}
-		vp.DrawPath(segs, fill, stroke, width, op.Dash)
-	}
 }

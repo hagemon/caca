@@ -8,7 +8,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"caca/internal/arcmd/pdf"
 	"caca/internal/arcmd/tex"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/font/sfnt"
@@ -195,22 +194,6 @@ func mathGlyphInk(face tex.Face, text string, size float32, italic, bold bool) (
 	}
 	scale := size / (64 * mathInkEm)
 	return float32(run.top) * scale, float32(run.bottom) * scale, true
-}
-
-// RegisterMathPDFFonts registers the native formula faces in fallback order.
-func RegisterMathPDFFonts(w *pdf.Writer) {
-	reg, bold, it, boldIt := MathFontData()
-	w.RegisterFontData(pdf.FontMath, false, false, reg)
-	w.RegisterFontData(pdf.FontMath, true, false, bold)
-	w.RegisterFontData(pdf.FontMathItalic, false, true, it)
-	w.RegisterFontData(pdf.FontMathItalic, true, true, boldIt)
-	for _, name := range mathFallbackFaces {
-		data, _ := mathFonts.ReadFile("fonts/" + name + ".ttf")
-		w.RegisterFontData(pdf.FontMath, false, false, data)
-		if name == mathAMSFamily+"-Regular" {
-			w.RegisterFontData(pdf.FontMathAMS, false, false, data)
-		}
-	}
 }
 
 // mathFontCollection packages the original faces without changing their names
