@@ -189,6 +189,7 @@ type appModel struct {
 	s3LastSyncSummary *ui.Signal[string]
 	s3Testing         *ui.Signal[bool]
 	s3Syncing         *ui.Signal[bool]
+	s3Restoring       *ui.Signal[bool]
 	s3Msg             *ui.Signal[string]
 	s3MsgOK           *ui.Signal[bool]
 
@@ -328,6 +329,7 @@ func newAppModel(store *memos.Store) *appModel {
 		s3LastSyncSummary: ui.NewSignal(cfg.Backup.LastSyncSummary),
 		s3Testing:         ui.NewSignal(false),
 		s3Syncing:         ui.NewSignal(false),
+		s3Restoring:       ui.NewSignal(false),
 		s3Msg:             ui.NewSignal(""),
 		s3MsgOK:           ui.NewSignal(false),
 
@@ -1188,7 +1190,7 @@ func (a *appModel) loadMemosStorageSetting(force bool) {
 }
 
 func (a *appModel) testS3Backup() {
-	if a.s3Testing.Peek() || a.s3Syncing.Peek() {
+	if a.s3Testing.Peek() || a.s3Syncing.Peek() || a.s3Restoring.Peek() {
 		return
 	}
 	a.persistConfig()
@@ -1243,7 +1245,7 @@ func (a *appModel) applyCloudMaps(memoMap, syncedMemos, viewMap map[string]strin
 }
 
 func (a *appModel) syncCloudFull(interactive bool) {
-	if a.s3Syncing.Peek() || a.s3Testing.Peek() {
+	if a.s3Syncing.Peek() || a.s3Testing.Peek() || a.s3Restoring.Peek() {
 		return
 	}
 	if interactive {
@@ -1273,7 +1275,7 @@ func (a *appModel) syncCloudFull(interactive bool) {
 		a.post(func() {
 			a.s3Syncing.Set(false)
 			if err != nil {
-				if interactive {
+				if interactive || err == backup.ErrServerEmptyProtected {
 					a.s3MsgOK.Set(false)
 					a.s3Msg.Set(err.Error())
 				}
@@ -1286,17 +1288,69 @@ func (a *appModel) syncCloudFull(interactive bool) {
 			a.s3LastSyncSummary.Set(summary)
 			a.s3MsgOK.Set(true)
 			msg := a.trPeek("backup.synced")
-			if res.RestoredCount > 0 {
-				msg = a.trfPeek("backup.syncedRestored", res.RestoredCount)
-			}
 			a.s3Msg.Set(msg)
 			a.persistConfig()
-			if interactive || res.RestoredCount > 0 || res.UpdatedLocalCount > 0 || res.RestoredViews > 0 {
-				a.refreshAll()
-			}
-			if interactive || res.RestoredCount > 0 {
+			if interactive {
 				a.toast(msg)
 			}
+		})
+	}()
+}
+
+// confirmRestoreFromS3 prompts with a strong data-overwrite warning before restoring S3 -> Memos Server.
+func (a *appModel) confirmRestoreFromS3() {
+	if a.s3Restoring.Peek() || a.s3Syncing.Peek() || a.s3Testing.Peek() {
+		return
+	}
+	a.persistConfig()
+	cfg := a.currentS3Config()
+	if !cfg.IsConfigured() {
+		a.s3MsgOK.Set(false)
+		a.s3Msg.Set("请先完整填写 S3 Endpoint、Bucket、Access Key 与 Secret Key")
+		return
+	}
+	a.openConfirm(
+		a.trPeek("backup.restoreTitle"),
+		a.trPeek("backup.restoreMsg"),
+		a.trPeek("backup.restoreConfirm"),
+		true,
+		a.runRestoreFromS3,
+	)
+}
+
+func (a *appModel) runRestoreFromS3() {
+	if a.s3Restoring.Peek() || a.s3Syncing.Peek() || a.s3Testing.Peek() {
+		return
+	}
+	userName := a.currentUser.Peek().Name
+	a.s3Restoring.Set(true)
+	a.s3Msg.Set("")
+
+	go func() {
+		a.s3SyncMu.Lock()
+		defer a.s3SyncMu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		res, err := backup.RestoreFromS3(ctx, a.client, userName, a.currentS3Config())
+		a.post(func() {
+			a.s3Restoring.Set(false)
+			if err != nil {
+				a.s3MsgOK.Set(false)
+				a.s3Msg.Set(err.Error())
+				return
+			}
+			ts := res.SyncedAt.Format("2006-01-02 15:04")
+			summary := fmt.Sprintf("%d memos · %d files", res.MemoCount+res.ArchivedCount, res.AttachmentCount)
+			a.applyCloudMaps(res.MemoSyncMap, res.SyncedMemos, res.ViewSyncMap, res.SyncedViews)
+			a.s3LastSyncTime.Set(ts)
+			a.s3LastSyncSummary.Set(summary)
+			msg := a.trfPeek("backup.restoredOK", res.RestoredCount)
+			a.s3MsgOK.Set(true)
+			a.s3Msg.Set(msg)
+			a.persistConfig()
+			a.refreshAll()
+			a.toast(msg)
 		})
 	}()
 }

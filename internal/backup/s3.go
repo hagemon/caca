@@ -30,7 +30,10 @@ const (
 	currentIndexVersion  = 2
 )
 
-var errS3NotFound = errors.New("s3 object not found")
+var (
+	errS3NotFound          = errors.New("s3 object not found")
+	ErrServerEmptyProtected = errors.New("当前服务器没有笔记，但云端已有数据；为防止误清空已跳过同步，如需恢复请点击「从云端恢复」")
+)
 
 // CloudMemoMeta is the lightweight index entry for one memo object (memos/<syncId>.md).
 type CloudMemoMeta struct {
@@ -415,12 +418,12 @@ func DeleteSingleView(ctx context.Context, cfg memos.S3BackupConfig, viewName st
 	}, nil
 }
 
-// SyncToS3 performs an incremental object-level reconciliation between Memos and S3/R2:
-//   - Downloads only lightweight index.json first.
-//   - Only PUTs objects that are new or changed locally (and never re-uploads existing attachments).
-//   - Only GETs & restores objects missing locally (e.g. local DB wiped / new device / other device edits)
-//     or strictly newer on cloud.
-//   - Propagates intentional local deletions to cloud when local DB is non-empty and cloud is unchanged.
+// SyncToS3 performs a strictly ONE-WAY incremental object mirror from Memos Server -> S3/R2:
+//   - Reads lightweight index.json first.
+//   - Safety guard: refuses to wipe non-empty cloud data if the Memos server is unexpectedly empty.
+//   - Only PUTs memos/views that are new or changed on Memos (and never re-uploads existing attachments).
+//   - DELETEs remote objects that no longer exist on Memos so S3 mirrors the server cleanly.
+//   - NEVER modifies or writes back to the Memos server.
 func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg memos.S3BackupConfig) (Result, error) {
 	conn, err := newS3Conn(cfg)
 	if err != nil {
@@ -446,36 +449,20 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 		return Result{}, fmt.Errorf("读取云端索引失败: %w", err)
 	}
 
-	memoMap := cloneStringMap(cfg.MemoSyncMap)
-	prevSyncedMemos := cloneStringMap(cfg.SyncedMemos)
-	viewMap := cloneStringMap(cfg.ViewSyncMap)
-	prevSyncedViews := cloneBoolMap(cfg.SyncedViews)
-
-	var res Result
-
-	// Backward compatibility: if cloud has no index.json yet but has an older ZIP snapshot and local is empty,
-	// migrate/restore from the legacy ZIP seamlessly before building the object-level index!
-	if !idxExisted && len(localMemos) == 0 {
-		if migrated, mViews, merr := tryRestoreFromLegacyZip(ctx, conn, client, userName); merr == nil && (migrated > 0 || mViews > 0) {
-			res.RestoredCount += migrated
-			res.RestoredViews += mViews
-			normalMemos, _ = fetchAllMemos(ctx, client, "NORMAL")
-			archivedMemos, _ = fetchAllMemos(ctx, client, "ARCHIVED")
-			localViews, _ = client.ListMemoViews(ctx, userName)
-			localMemos = append(normalMemos[:len(normalMemos):len(normalMemos)], archivedMemos...)
-		}
+	// Safety guard: never wipe non-empty cloud mirror if server is empty (e.g. wiped DB).
+	if len(localMemos) == 0 && len(idx.Memos) > 0 {
+		return Result{}, ErrServerEmptyProtected
 	}
 
-	localWasEmpty := len(localMemos) == 0
+	memoMap := cloneStringMap(cfg.MemoSyncMap)
+	viewMap := cloneStringMap(cfg.ViewSyncMap)
+	var res Result
 	indexDirty := !idxExisted
 
-	// Map each local memo to a stable syncId.
+	// Map each server memo to its stable syncId.
 	localBySyncID := make(map[string]memos.Memo, len(localMemos))
-	localByName := make(map[string]memos.Memo, len(localMemos))
 	for _, lm := range localMemos {
-		localByName[lm.Name] = lm
 		sid := resolveMemoSyncID(lm, memoMap)
-		// If cloud index already has a memo with the exact same Memos Name under another syncId, reuse that syncId.
 		for k, meta := range idx.Memos {
 			if meta.Name == lm.Name {
 				sid = k
@@ -486,112 +473,29 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 		localBySyncID[sid] = lm
 	}
 
-	// Build fingerprint lookup for local memos so re-created memos after restore match cleanly.
-	localFPToSyncID := make(map[string]string, len(localMemos))
-	for sid, lm := range localBySyncID {
-		localFPToSyncID[memoFingerprint(lm)] = sid
-	}
-
-	// 1. Reconcile cloud memos -> local (restore missing, update local if cloud is newer, or delete remote if intentionally deleted locally).
+	// 1. Delete remote memo objects no longer present on Memos server.
 	cloudIDs := make([]string, 0, len(idx.Memos))
 	for sid := range idx.Memos {
 		cloudIDs = append(cloudIDs, sid)
 	}
 	sort.Strings(cloudIDs)
-
 	for _, sid := range cloudIDs {
-		meta := idx.Memos[sid]
-		lm, exists := localBySyncID[sid]
-
-		if !exists {
-			// Check whether user intentionally deleted this memo on a non-empty local DB.
-			shouldRestore := localWasEmpty || len(prevSyncedMemos) == 0
-			if !shouldRestore {
-				prevUpd, wasSynced := prevSyncedMemos[sid]
-				if !wasSynced {
-					shouldRestore = true
-				} else if meta.UpdateTime != "" && prevUpd != "" && meta.UpdateTime != prevUpd {
-					shouldRestore = true
-				}
+		if _, exists := localBySyncID[sid]; !exists {
+			if derr := deleteS3Object(ctx, conn, conn.key("memos", sid+".md")); derr != nil && !errors.Is(derr, errS3NotFound) {
+				return Result{}, fmt.Errorf("删除云端笔记失败: %w", derr)
 			}
-
-			if !shouldRestore {
-				// Intentional local deletion -> delete remote object too!
-				if derr := deleteS3Object(ctx, conn, conn.key("memos", sid+".md")); derr != nil && !errors.Is(derr, errS3NotFound) {
-					return Result{}, fmt.Errorf("删除云端笔记失败: %w", derr)
-				}
-				delete(idx.Memos, sid)
-				res.DeletedRemoteCount++
-				indexDirty = true
-				continue
-			}
-
-			// Fetch single memo object from cloud.
-			rawMD, gerr := getS3Object(ctx, conn, conn.key("memos", sid+".md"))
-			if errors.Is(gerr, errS3NotFound) {
-				delete(idx.Memos, sid)
-				indexDirty = true
-				continue
-			}
-			if gerr != nil {
-				return Result{}, fmt.Errorf("读取云端笔记 %s 失败: %w", sid, gerr)
-			}
-			obj := decodeMemoMarkdown(sid, rawMD)
-
-			// Avoid duplicating if local already has an identical memo under a different ID (e.g. fresh machine).
-			probeMemo := memos.Memo{CreateTime: obj.CreateTime, Content: obj.Content}
-			if matchedSID, dup := localFPToSyncID[memoFingerprint(probeMemo)]; dup {
-				matchedLocal := localBySyncID[matchedSID]
-				delete(localBySyncID, matchedSID)
-				memoMap[matchedLocal.Name] = sid
-				localBySyncID[sid] = matchedLocal
-				continue
-			}
-
-			created, rerr := restoreCloudObjectToServer(ctx, conn, client, obj)
-			if rerr != nil {
-				return Result{}, fmt.Errorf("恢复云端笔记失败: %w", rerr)
-			}
-			memoMap[created.Name] = sid
-			localBySyncID[sid] = created
-			localFPToSyncID[memoFingerprint(created)] = sid
-			// Update index meta name to canonical restored local name if changed.
-			meta.Name = created.Name
-			idx.Memos[sid] = meta
-			res.RestoredCount++
+			delete(idx.Memos, sid)
+			res.DeletedRemoteCount++
 			indexDirty = true
-			continue
-		}
-
-		// Both local and cloud have this memo -> check if identical by hash first!
-		attKeys := memoAttachmentKeys(lm)
-		localHash := computeMemoHash(lm, attKeys)
-		if localHash == meta.ContentHash {
-			continue // Identical: zero network transfer!
-		}
-
-		// Different content -> compare UpdateTime; cloud wins only if strictly newer.
-		if isTimestampNewer(meta.UpdateTime, lm.UpdateTime) {
-			rawMD, gerr := getS3Object(ctx, conn, conn.key("memos", sid+".md"))
-			if gerr != nil {
-				return Result{}, fmt.Errorf("读取云端更新 %s 失败: %w", sid, gerr)
-			}
-			obj := decodeMemoMarkdown(sid, rawMD)
-			updated, uerr := updateLocalMemoFromCloudObj(ctx, conn, client, lm, obj)
-			if uerr != nil {
-				return Result{}, fmt.Errorf("更新本地笔记失败: %w", uerr)
-			}
-			localBySyncID[sid] = updated
-			res.UpdatedLocalCount++
 		}
 	}
 
-	// 2. Push ONLY local memos that are new or changed compared to cloud index!
+	// 2. Upload ONLY new or modified server memos (and never re-upload existing attachments).
 	for sid, lm := range localBySyncID {
 		attKeys := memoAttachmentKeys(lm)
 		localHash := computeMemoHash(lm, attKeys)
 		if existing, ok := idx.Memos[sid]; ok && existing.ContentHash == localHash {
-			continue // Already up to date on cloud!
+			continue
 		}
 
 		attRefs := make([]cloudAttachmentRef, 0, len(lm.Attachments))
@@ -635,9 +539,8 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 		indexDirty = true
 	}
 
-	// 3. Reconcile custom views incrementally.
+	// 3. One-way mirror custom views (Memos -> S3).
 	localViewBySyncID := make(map[string]memos.MemoView, len(localViews))
-	localViewKeyToSID := make(map[string]string, len(localViews))
 	for _, lv := range localViews {
 		sid := resolveViewSyncID(lv, viewMap)
 		for k, meta := range idx.Views {
@@ -650,44 +553,13 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 			viewMap[lv.Name] = sid
 		}
 		localViewBySyncID[sid] = lv
-		localViewKeyToSID[viewKey(lv)] = sid
 	}
 
-	viewsWasEmpty := len(localViews) == 0
-	for sid, meta := range idx.Views {
-		if _, exists := localViewBySyncID[sid]; exists {
-			continue
-		}
-		if _, dup := localViewKeyToSID[viewKey(memos.MemoView{Title: meta.Title, Filter: meta.Filter})]; dup {
-			continue
-		}
-		shouldRestore := viewsWasEmpty || len(prevSyncedViews) == 0 || !prevSyncedViews[sid]
-		if !shouldRestore {
+	for sid := range idx.Views {
+		if _, exists := localViewBySyncID[sid]; !exists {
 			_ = deleteS3Object(ctx, conn, conn.key("views", sid+".json"))
 			delete(idx.Views, sid)
 			indexDirty = true
-			continue
-		}
-		if userName != "" {
-			var cv memos.MemoView
-			if rawV, gerr := getS3Object(ctx, conn, conn.key("views", sid+".json")); gerr == nil {
-				_ = json.Unmarshal(rawV, &cv)
-			}
-			if cv.Title == "" {
-				cv.Title = meta.Title
-				cv.Filter = meta.Filter
-			}
-			if createdV, cerr := client.CreateMemoView(ctx, userName, memos.MemoView{
-				Title:  cv.Title,
-				Filter: cv.Filter,
-				Icon:   cv.Icon,
-			}); cerr == nil {
-				if createdV.Name != "" {
-					viewMap[createdV.Name] = sid
-				}
-				localViewBySyncID[sid] = createdV
-				res.RestoredViews++
-			}
 		}
 	}
 
@@ -707,7 +579,7 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 		indexDirty = true
 	}
 
-	// 4. Write index.json ONLY if anything actually changed!
+	// 4. Write index.json ONLY if anything changed.
 	now := time.Now()
 	if indexDirty {
 		idx.UpdatedAt = now.UTC().Format(time.RFC3339)
@@ -716,22 +588,14 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 		}
 	}
 
-	// 5. Build clean final local sync state maps.
 	finalSyncedMemos := make(map[string]string, len(localBySyncID))
 	finalMemoMap := make(map[string]string, len(localBySyncID))
-	normalCnt, archivedCnt := 0, 0
 	for sid, lm := range localBySyncID {
 		finalSyncedMemos[sid] = lm.UpdateTime
 		if lm.Name != "" {
 			finalMemoMap[lm.Name] = sid
 		}
-		if lm.State == "ARCHIVED" {
-			archivedCnt++
-		} else {
-			normalCnt++
-		}
 	}
-
 	finalSyncedViews := make(map[string]bool, len(localViewBySyncID))
 	finalViewMap := make(map[string]string, len(localViewBySyncID))
 	for sid, lv := range localViewBySyncID {
@@ -741,8 +605,8 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 		}
 	}
 
-	res.MemoCount = normalCnt
-	res.ArchivedCount = archivedCnt
+	res.MemoCount = len(normalMemos)
+	res.ArchivedCount = len(archivedMemos)
 	res.ViewCount = len(localViewBySyncID)
 	res.AttachmentCount = len(idx.Attachments)
 	res.SyncedAt = now
@@ -751,6 +615,181 @@ func SyncToS3(ctx context.Context, client *memos.Client, userName string, cfg me
 	res.ViewSyncMap = finalViewMap
 	res.SyncedViews = finalSyncedViews
 	return res, nil
+}
+
+// RestoreFromS3 explicitly overwrites the current Memos server with the dataset stored on S3/R2.
+// Intended for disaster recovery when Memos server data is lost.
+func RestoreFromS3(ctx context.Context, client *memos.Client, userName string, cfg memos.S3BackupConfig) (Result, error) {
+	conn, err := newS3Conn(cfg)
+	if err != nil {
+		return Result{}, err
+	}
+
+	idx, idxExisted, err := fetchIndex(ctx, conn)
+	if err != nil {
+		return Result{}, fmt.Errorf("读取云端索引失败: %w", err)
+	}
+
+	// Fallback to legacy ZIP if no object-level index exists yet.
+	if !idxExisted {
+		if err := clearServerData(ctx, client, userName); err != nil {
+			return Result{}, err
+		}
+		mCnt, vCnt, zerr := tryRestoreFromLegacyZip(ctx, conn, client, userName)
+		if zerr != nil {
+			return Result{}, fmt.Errorf("云端暂无可恢复的数据")
+		}
+		return Result{
+			RestoredCount: mCnt,
+			RestoredViews: vCnt,
+			MemoCount:     mCnt,
+			ViewCount:     vCnt,
+			SyncedAt:      time.Now(),
+		}, nil
+	}
+
+	if len(idx.Memos) == 0 && len(idx.Views) == 0 {
+		return Result{}, fmt.Errorf("云端暂无可恢复的数据")
+	}
+
+	// 1. Download all cloud objects FIRST (fail fast before touching server data!).
+	cloudIDs := make([]string, 0, len(idx.Memos))
+	for sid := range idx.Memos {
+		cloudIDs = append(cloudIDs, sid)
+	}
+	sort.Strings(cloudIDs)
+
+	memoObjs := make([]cloudMemoObject, 0, len(cloudIDs))
+	for _, sid := range cloudIDs {
+		rawMD, gerr := getS3Object(ctx, conn, conn.key("memos", sid+".md"))
+		if errors.Is(gerr, errS3NotFound) {
+			continue
+		}
+		if gerr != nil {
+			return Result{}, fmt.Errorf("读取云端笔记 %s 失败: %w", sid, gerr)
+		}
+		memoObjs = append(memoObjs, decodeMemoMarkdown(sid, rawMD))
+	}
+
+	viewIDs := make([]string, 0, len(idx.Views))
+	for sid := range idx.Views {
+		viewIDs = append(viewIDs, sid)
+	}
+	sort.Strings(viewIDs)
+
+	type cloudViewPair struct {
+		sid  string
+		view memos.MemoView
+	}
+	viewObjs := make([]cloudViewPair, 0, len(viewIDs))
+	for _, sid := range viewIDs {
+		meta := idx.Views[sid]
+		var cv memos.MemoView
+		if rawV, gerr := getS3Object(ctx, conn, conn.key("views", sid+".json")); gerr == nil {
+			_ = json.Unmarshal(rawV, &cv)
+		}
+		if cv.Title == "" {
+			cv.Title = meta.Title
+			cv.Filter = meta.Filter
+		}
+		if strings.TrimSpace(cv.Title) != "" && strings.TrimSpace(cv.Filter) != "" {
+			viewObjs = append(viewObjs, cloudViewPair{sid: sid, view: cv})
+		}
+	}
+
+	// 2. Overwrite: clear current server memos & views so no duplicates or stale records remain.
+	if err := clearServerData(ctx, client, userName); err != nil {
+		return Result{}, err
+	}
+
+	// 3. Re-create every memo (with original date, visibility, pinned, archived state, and attachments).
+	memoMap := map[string]string{}
+	syncedMemos := map[string]string{}
+	restoredNormal := 0
+	restoredArchived := 0
+	for _, obj := range memoObjs {
+		created, rerr := restoreCloudObjectToServer(ctx, conn, client, obj)
+		if rerr != nil {
+			return Result{}, fmt.Errorf("恢复笔记失败: %w", rerr)
+		}
+		memoMap[created.Name] = obj.SyncID
+		syncedMemos[obj.SyncID] = created.UpdateTime
+		if meta, ok := idx.Memos[obj.SyncID]; ok {
+			meta.Name = created.Name
+			idx.Memos[obj.SyncID] = meta
+		}
+		if obj.State == "ARCHIVED" {
+			restoredArchived++
+		} else {
+			restoredNormal++
+		}
+	}
+
+	// 4. Re-create every custom view.
+	viewMap := map[string]string{}
+	syncedViews := map[string]bool{}
+	restoredViews := 0
+	if userName != "" {
+		for _, pair := range viewObjs {
+			if createdV, cerr := client.CreateMemoView(ctx, userName, memos.MemoView{
+				Title:  pair.view.Title,
+				Filter: pair.view.Filter,
+				Icon:   pair.view.Icon,
+			}); cerr == nil {
+				if createdV.Name != "" {
+					viewMap[createdV.Name] = pair.sid
+				}
+				syncedViews[pair.sid] = true
+				restoredViews++
+			}
+		}
+	}
+
+	now := time.Now()
+	idx.UpdatedAt = now.UTC().Format(time.RFC3339)
+	_ = putIndex(ctx, conn, idx)
+
+	return Result{
+		MemoCount:       restoredNormal,
+		ArchivedCount:   restoredArchived,
+		ViewCount:       restoredViews,
+		AttachmentCount: len(idx.Attachments),
+		RestoredCount:   restoredNormal + restoredArchived,
+		RestoredViews:   restoredViews,
+		SyncedAt:        now,
+		SyncedMemos:     syncedMemos,
+		MemoSyncMap:     memoMap,
+		ViewSyncMap:     viewMap,
+		SyncedViews:     syncedViews,
+	}, nil
+}
+
+func clearServerData(ctx context.Context, client *memos.Client, userName string) error {
+	normal, err := fetchAllMemos(ctx, client, "NORMAL")
+	if err != nil {
+		return fmt.Errorf("读取当前服务器数据失败: %w", err)
+	}
+	archived, err := fetchAllMemos(ctx, client, "ARCHIVED")
+	if err != nil {
+		return fmt.Errorf("读取当前归档数据失败: %w", err)
+	}
+	for _, m := range append(normal, archived...) {
+		if m.Name != "" {
+			if derr := client.DeleteMemo(ctx, m.Name); derr != nil {
+				return fmt.Errorf("清空当前服务器数据失败: %w", derr)
+			}
+		}
+	}
+	if userName != "" {
+		if views, verr := client.ListMemoViews(ctx, userName); verr == nil {
+			for _, v := range views {
+				if v.Name != "" {
+					_ = client.DeleteMemoView(ctx, v.Name)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func fetchIndex(ctx context.Context, conn s3Conn) (*CloudIndex, bool, error) {

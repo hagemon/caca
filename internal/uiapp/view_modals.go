@@ -852,17 +852,20 @@ func (a *appModel) settingsBackupTab() {
 		})
 	})
 
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.ButtonBase().Style(stFlatBtn).
+	s3Busy := func() bool { return a.s3Testing.Get() || a.s3Syncing.Get() || a.s3Restoring.Get() }
+
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(6)).Children(func() {
+		ui.ButtonBase().Style(stFlatBtn, s.Padding(0, 9)).
+			Disabled(s3Busy).
 			Label(a.trFn("backup.syncMemos")).
 			OnClick(func() { a.loadMemosStorageSetting(true) }).
 			Children(func() {
-				ui.Icon(icRefresh).Style(s.Size(13, 13), s.TextColor(colTextMuted))
+				ui.Icon(icRefresh).Style(s.Size(12.5, 12.5), s.TextColor(colTextMuted))
 				ui.Text(a.trFn("backup.syncMemos"))
 			})
 
-		ui.ButtonBase().Style(stFlatBtn).
-			Disabled(func() bool { return a.s3Testing.Get() || a.s3Syncing.Get() }).
+		ui.ButtonBase().Style(stFlatBtn, s.Padding(0, 9)).
+			Disabled(s3Busy).
 			Label(a.trFn("backup.test")).
 			OnClick(a.testS3Backup).
 			Children(func() {
@@ -877,8 +880,27 @@ func (a *appModel) settingsBackupTab() {
 
 		ui.Spacer()
 
-		ui.ButtonBase().Style(a.primaryBtnStyle(), s.Padding(0, 14)).
-			Disabled(func() bool { return a.s3Syncing.Get() || a.s3Testing.Get() }).
+		ui.ButtonBase().Style(
+			stFlatBtn,
+			s.Padding(0, 10),
+			s.Hover(s.Background(colDangerSoft), s.TextColor(colDanger)),
+		).
+			Disabled(s3Busy).
+			Label(a.trFn("backup.restore")).
+			Tooltip(a.trFn("backup.restoreMsg")).
+			OnClick(a.confirmRestoreFromS3).
+			Children(func() {
+				ui.Show(a.s3Restoring, func() { a.pixelSpinner(3) })
+				ui.Text(func() string {
+					if a.s3Restoring.Get() {
+						return a.tr("backup.restoring")
+					}
+					return a.tr("backup.restore")
+				})
+			})
+
+		ui.ButtonBase().Style(a.primaryBtnStyle(), s.Padding(0, 13)).
+			Disabled(s3Busy).
 			Label(a.trFn("backup.syncNow")).
 			OnClick(a.syncS3BackupNow).
 			Children(func() {

@@ -200,6 +200,25 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if _, ok := tt.Find("立即同步"); !ok {
 		t.Fatal("expected Sync now button in Cloud settings tab")
 	}
+	if _, ok := tt.Find("从云端恢复"); !ok {
+		t.Fatal("expected Restore from cloud button in Cloud settings tab")
+	}
+	// Verify Restore button prompts with overwrite warning dialog.
+	app.s3Endpoint.Set("https://r2.example.com")
+	app.s3Bucket.Set("memos")
+	app.s3AccessKey.Set("ak")
+	app.s3SecretKey.Set("sk")
+	app.confirmRestoreFromS3()
+	tt.Frame()
+	if !app.confirmOpen.Peek() || app.confirmMessage.Peek() != "建议数据丢失时使用，会从云端覆盖当前服务器数据。确定继续吗？" {
+		t.Fatalf("expected overwrite warning dialog on restore, open=%v msg=%q", app.confirmOpen.Peek(), app.confirmMessage.Peek())
+	}
+	app.confirmOpen.Set(false)
+	app.s3Endpoint.Set("")
+	app.s3Bucket.Set("")
+	app.s3AccessKey.Set("")
+	app.s3SecretKey.Set("")
+	tt.Frame()
 	app.s3Syncing.Set(true)
 	tt.Frame()
 	if _, ok := tt.Find("同步中..."); !ok {

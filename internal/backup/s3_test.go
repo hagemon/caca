@@ -110,6 +110,18 @@ func newMockMemosServer(st *mockMemosState) *httptest.Server {
 			}
 			w.WriteHeader(http.StatusNotFound)
 
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/memos/"):
+			memoName := strings.TrimPrefix(r.URL.Path, "/api/")
+			next := st.memos[:0]
+			for _, m := range st.memos {
+				if m.Name != memoName {
+					next = append(next, m)
+				}
+			}
+			st.memos = next
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+
 		case r.Method == http.MethodGet && r.URL.Path == "/api/users/alice/views":
 			_ = json.NewEncoder(w).Encode(map[string]any{"memoViews": st.views})
 
@@ -120,6 +132,18 @@ func newMockMemosServer(st *mockMemosState) *httptest.Server {
 			v.Name = fmt.Sprintf("users/alice/views/v-%d", st.nextID)
 			st.views = append(st.views, v)
 			_ = json.NewEncoder(w).Encode(v)
+
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/users/alice/views/"):
+			viewName := strings.TrimPrefix(r.URL.Path, "/api/")
+			next := st.views[:0]
+			for _, v := range st.views {
+				if v.Name != viewName {
+					next = append(next, v)
+				}
+			}
+			st.views = next
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
 
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -276,16 +300,26 @@ func TestObjectLevelCloudSyncIncrementalAndRestore(t *testing.T) {
 	cfg.MemoSyncMap = delta.MemoSyncMap
 	cfg.SyncedMemos = delta.SyncedMemos
 
-	// 4. Simulate TOTAL LOCAL DATA LOSS -> SyncToS3 restores memo + attachment + view and maps new UID back to syncId "m1"!
+	// 4. Simulate TOTAL LOCAL DATA LOSS -> one-way SyncToS3 REFUSES to wipe non-empty cloud (safety guard!),
+	// and explicit RestoreFromS3 overwrites server data cleanly and maps new UID back to syncId "m1"!
 	st.mu.Lock()
 	st.memos = nil
 	st.views = nil
 	st.attachments = map[string][]byte{}
 	st.mu.Unlock()
 
-	resRestore, err := SyncToS3(ctx, client, "users/alice", cfg)
+	if _, err := SyncToS3(ctx, client, "users/alice", cfg); err != ErrServerEmptyProtected {
+		t.Fatalf("expected ErrServerEmptyProtected when server is empty and cloud has data, got %v", err)
+	}
+
+	// Put a stale memo on server to verify RestoreFromS3 overwrites server data cleanly!
+	st.mu.Lock()
+	st.memos = []memos.Memo{{Name: "memos/stale", Content: "stale data", State: "NORMAL"}}
+	st.mu.Unlock()
+
+	resRestore, err := RestoreFromS3(ctx, client, "users/alice", cfg)
 	if err != nil {
-		t.Fatalf("restore SyncToS3 failed: %v", err)
+		t.Fatalf("RestoreFromS3 failed: %v", err)
 	}
 	if resRestore.RestoredCount != 1 || resRestore.RestoredViews != 1 {
 		t.Fatalf("expected 1 memo + 1 view restored, got %+v", resRestore)
