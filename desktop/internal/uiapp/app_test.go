@@ -1,11 +1,13 @@
 package uiapp
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 
 	"caca/internal/ai"
 	"caca/internal/memos"
+	"caca/internal/updater"
 )
 
 func TestCacaSunbeamV2Flows(t *testing.T) {
@@ -670,5 +673,141 @@ func TestCardActionsCopyAndInlineDelete(t *testing.T) {
 	}
 	if app.editorOpen.Peek() {
 		t.Fatal("expected rapid two-click inline delete NOT to open editor")
+	}
+}
+
+func TestAutoUpdateThrottleAndSidebarPill(t *testing.T) {
+	store, err := memos.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevVer := appVersion
+	appVersion = "0.1.7"
+	defer func() { appVersion = prevVer }()
+
+	app := newAppModel(store)
+	curNow := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	app.startedAt = curNow.Add(-10 * time.Second)
+	app.updateNowFn = func() time.Time { return curNow }
+
+	var calls atomic.Int32
+	var lastETag atomic.Value
+	app.updateCheckFn = func(_ context.Context, currentVersion, _ string, etag string) updater.CheckResult {
+		n := calls.Add(1)
+		lastETag.Store(etag)
+		switch n {
+		case 1:
+			return updater.CheckResult{
+				Checked:        true,
+				HasUpdate:      true,
+				CurrentVersion: currentVersion,
+				LatestVersion:  "0.1.8",
+				ReleaseURL:     "https://github.com/hagemon/caca/releases/tag/v0.1.8",
+				AssetName:      "caca-0.1.8-arm64.dmg",
+				DownloadURL:    "https://example.com/caca-0.1.8-arm64.dmg",
+				AssetSize:      1024,
+				ETag:           `"etag-018"`,
+			}
+		case 2:
+			return updater.CheckResult{
+				Checked:        true,
+				NotModified:    true,
+				CurrentVersion: currentVersion,
+				ETag:           etag,
+			}
+		default:
+			return updater.CheckResult{
+				Checked:        true,
+				CurrentVersion: currentVersion,
+				LatestVersion:  currentVersion,
+				Error:          "network offline",
+			}
+		}
+	}
+
+	tt := ui.NewTester(app.view, 1120, 740)
+	defer tt.Close()
+	app.loggedIn.Set(true)
+	app.currentUser.Set(memos.User{Name: "users/hagemon", Username: "hagemon"})
+	tt.Frame()
+
+	// 1. Before any update is found, sidebar update pill is absent.
+	if _, ok := tt.Find("发现新版本 v0.1.8"); ok {
+		t.Fatal("did not expect sidebar update pill before update check")
+	}
+
+	// 2. First auto-check finds v0.1.8 and shows the compact pill immediately to the left of Settings.
+	app.maybeAutoCheckUpdates()
+	deadline := time.Now().Add(2 * time.Second)
+	for !app.updateResult.Peek().HasUpdate && time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 check call, got %d", calls.Load())
+	}
+	pillBox, ok := tt.Find("发现新版本 v0.1.8")
+	if !ok {
+		t.Fatal("expected sidebar update pill to appear when update is found")
+	}
+	settingsBox, ok := tt.Find("设置")
+	if !ok {
+		t.Fatal("expected Settings button in sidebar footer")
+	}
+	if pillBox.X+pillBox.W > settingsBox.X+1 {
+		t.Fatalf("expected update pill to sit to the left of Settings (pill right=%.1f, settings left=%.1f)", pillBox.X+pillBox.W, settingsBox.X)
+	}
+
+	// Clicking the update pill jumps straight into Settings -> About.
+	tt.ClickCount(ui.Point{X: pillBox.X + pillBox.W/2, Y: pillBox.Y + pillBox.H/2}, 1)
+	tt.Frame()
+	if !app.settingsOpen.Peek() || app.settingsTab.Peek() != "about" {
+		t.Fatalf("expected clicking update pill to open Settings -> about, got open=%v tab=%q", app.settingsOpen.Peek(), app.settingsTab.Peek())
+	}
+
+	// 3. Within 1 hour, wake/focus auto-check is throttled (no extra network call).
+	curNow = curNow.Add(59 * time.Minute)
+	app.maybeAutoCheckUpdates()
+	time.Sleep(30 * time.Millisecond)
+	if calls.Load() != 1 {
+		t.Fatalf("expected auto-check to stay throttled within 1h, got %d calls", calls.Load())
+	}
+
+	// 4. After 1 hour, wake triggers conditional ETag check (304 Not Modified) and preserves update state.
+	curNow = curNow.Add(2 * time.Minute)
+	app.maybeAutoCheckUpdates()
+	deadline = time.Now().Add(2 * time.Second)
+	for calls.Load() < 2 && time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	tt.Frame()
+	if got, _ := lastETag.Load().(string); got != `"etag-018"` {
+		t.Fatalf("expected conditional request with ETag \"etag-018\", got %q", got)
+	}
+	if !app.updateResult.Peek().HasUpdate || app.updateResult.Peek().LatestVersion != "0.1.8" {
+		t.Fatalf("expected 304 to preserve cached update v0.1.8, got %+v", app.updateResult.Peek())
+	}
+
+	// 5. Silent auto-check network error after another hour must NOT clear existing update or show error text.
+	curNow = curNow.Add(61 * time.Minute)
+	app.maybeAutoCheckUpdates()
+	deadline = time.Now().Add(2 * time.Second)
+	for calls.Load() < 3 && time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	tt.Frame()
+	if !app.updateResult.Peek().HasUpdate || app.updateResult.Peek().Error != "" {
+		t.Fatalf("expected silent auto-check error to leave existing update untouched, got %+v", app.updateResult.Peek())
+	}
+
+	// 6. Restarting app within 1 hour hydrates cached update immediately from config.json.
+	restarted := newAppModel(store)
+	if !restarted.updateResult.Peek().HasUpdate || restarted.updateResult.Peek().LatestVersion != "0.1.8" {
+		t.Fatalf("expected restarted app to hydrate cached update v0.1.8, got %+v", restarted.updateResult.Peek())
 	}
 }

@@ -112,24 +112,37 @@ type InstanceAISetting struct {
 	TextGeneration AITextGeneration `json:"textGeneration"`
 }
 
+// UpdateCheckCache persists the last update check timestamp, ETag, and latest release metadata
+// so throttled launches and HTTP 304 responses still know whether a newer release is available.
+type UpdateCheckCache struct {
+	LastCheckedAt string `json:"lastCheckedAt,omitempty"` // RFC3339
+	ETag          string `json:"etag,omitempty"`
+	LatestVersion string `json:"latestVersion,omitempty"`
+	ReleaseURL    string `json:"releaseUrl,omitempty"`
+	AssetName     string `json:"assetName,omitempty"`
+	DownloadURL   string `json:"downloadUrl,omitempty"`
+	AssetSize     int64  `json:"assetSize,omitempty"`
+}
+
 // Config persists local desktop client settings and credentials.
 type Config struct {
-	ServerURL            string   `json:"serverUrl"`
-	AccessToken          string   `json:"accessToken"`
-	Username             string   `json:"username"`
-	Password             string   `json:"password,omitempty"`
-	Theme                string   `json:"theme"`    // system | dark | light
-	Accent               string   `json:"accent"`   // pine | sunbeam | cobalt | iris | vermilion
-	Language             string   `json:"language"` // zh-CN | zh-TW | en
-	SidebarHidden        bool     `json:"sidebarHidden"`
-	SidebarWidth         int      `json:"sidebarWidth"`
-	CalendarExpanded     bool     `json:"calendarExpanded"`
-	TodoTag              string   `json:"todoTag"`
-	DoneTag              string   `json:"doneTag"`
-	QuickCaptureShortcut string   `json:"quickCaptureShortcut,omitempty"`
-	CloseAction          string         `json:"closeAction,omitempty"` // tray | dock (macOS only) | quit
-	AI                   AIConfig       `json:"ai"`
-	Backup               S3BackupConfig `json:"backup"`
+	ServerURL            string           `json:"serverUrl"`
+	AccessToken          string           `json:"accessToken"`
+	Username             string           `json:"username"`
+	Password             string           `json:"password,omitempty"`
+	Theme                string           `json:"theme"`    // system | dark | light
+	Accent               string           `json:"accent"`   // pine | sunbeam | cobalt | iris | vermilion
+	Language             string           `json:"language"` // zh-CN | zh-TW | en
+	SidebarHidden        bool             `json:"sidebarHidden"`
+	SidebarWidth         int              `json:"sidebarWidth"`
+	CalendarExpanded     bool             `json:"calendarExpanded"`
+	TodoTag              string           `json:"todoTag"`
+	DoneTag              string           `json:"doneTag"`
+	QuickCaptureShortcut string           `json:"quickCaptureShortcut,omitempty"`
+	CloseAction          string           `json:"closeAction,omitempty"` // tray | dock (macOS only) | quit
+	AI                   AIConfig         `json:"ai"`
+	Backup               S3BackupConfig   `json:"backup"`
+	UpdateCache          UpdateCheckCache `json:"updateCache,omitempty"`
 }
 
 // InstanceProfile matches GET /api/instance/profile.

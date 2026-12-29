@@ -24,12 +24,14 @@ type CheckResult struct {
 	Checked        bool
 	IsLatest       bool
 	HasUpdate      bool
+	NotModified    bool
 	CurrentVersion string
 	LatestVersion  string
 	ReleaseURL     string
 	AssetName      string
 	DownloadURL    string
 	AssetSize      int64
+	ETag           string
 	Error          string
 }
 
@@ -48,6 +50,12 @@ type githubRelease struct {
 
 // Check queries GitHub Releases for the latest version of repo.
 func Check(ctx context.Context, currentVersion, repo string) CheckResult {
+	return CheckWithETag(ctx, currentVersion, repo, "")
+}
+
+// CheckWithETag queries GitHub Releases with an optional ETag for conditional requests.
+// When GitHub responds with 304 Not Modified, NotModified is true and no rate-limit quota is consumed.
+func CheckWithETag(ctx context.Context, currentVersion, repo, etag string) CheckResult {
 	cur := strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
 	if cur == "" {
 		cur = "0.1.0"
@@ -67,6 +75,9 @@ func Check(ctx context.Context, currentVersion, repo string) CheckResult {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "Caca/"+cur)
+	if tag := strings.TrimSpace(etag); tag != "" {
+		req.Header.Set("If-None-Match", tag)
+	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -74,9 +85,23 @@ func Check(ctx context.Context, currentVersion, repo string) CheckResult {
 	}
 	defer resp.Body.Close()
 
+	respETag := strings.TrimSpace(resp.Header.Get("ETag"))
+	if respETag == "" {
+		respETag = strings.TrimSpace(etag)
+	}
+
+	if resp.StatusCode == http.StatusNotModified {
+		return CheckResult{
+			Checked:        true,
+			NotModified:    true,
+			CurrentVersion: cur,
+			ETag:           respETag,
+		}
+	}
+
 	// 404 means no published releases yet -> treat as up to date.
 	if resp.StatusCode == http.StatusNotFound {
-		return CheckResult{Checked: true, IsLatest: true, CurrentVersion: cur, LatestVersion: cur}
+		return CheckResult{Checked: true, IsLatest: true, CurrentVersion: cur, LatestVersion: cur, ETag: respETag}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return CheckResult{Checked: true, CurrentVersion: cur, LatestVersion: cur, Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
@@ -99,6 +124,7 @@ func Check(ctx context.Context, currentVersion, repo string) CheckResult {
 			CurrentVersion: cur,
 			LatestVersion:  shown,
 			ReleaseURL:     rel.HTMLURL,
+			ETag:           respETag,
 		}
 	}
 
@@ -108,6 +134,7 @@ func Check(ctx context.Context, currentVersion, repo string) CheckResult {
 		CurrentVersion: cur,
 		LatestVersion:  latest,
 		ReleaseURL:     rel.HTMLURL,
+		ETag:           respETag,
 	}
 	if asset := selectAsset(rel.Assets, runtime.GOOS, runtime.GOARCH); asset != nil {
 		res.AssetName = asset.Name
@@ -115,6 +142,40 @@ func Check(ctx context.Context, currentVersion, repo string) CheckResult {
 		res.AssetSize = asset.Size
 	}
 	return res
+}
+
+// ResultFromCache builds a CheckResult from cached release metadata against currentVersion.
+// Returns Checked=false when latestVersion is empty.
+func ResultFromCache(currentVersion, latestVersion, releaseURL, assetName, downloadURL string, assetSize int64, etag string) CheckResult {
+	cur := strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
+	if cur == "" {
+		cur = "0.1.0"
+	}
+	latest := strings.TrimPrefix(strings.TrimSpace(latestVersion), "v")
+	if latest == "" {
+		return CheckResult{}
+	}
+	if compareSemver(latest, cur) <= 0 {
+		return CheckResult{
+			Checked:        true,
+			IsLatest:       true,
+			CurrentVersion: cur,
+			LatestVersion:  latest,
+			ReleaseURL:     releaseURL,
+			ETag:           etag,
+		}
+	}
+	return CheckResult{
+		Checked:        true,
+		HasUpdate:      true,
+		CurrentVersion: cur,
+		LatestVersion:  latest,
+		ReleaseURL:     releaseURL,
+		AssetName:      assetName,
+		DownloadURL:    downloadURL,
+		AssetSize:      assetSize,
+		ETag:           etag,
+	}
 }
 
 func selectAsset(assets []githubAsset, goos, goarch string) *githubAsset {

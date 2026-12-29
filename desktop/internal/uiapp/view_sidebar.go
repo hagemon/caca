@@ -122,14 +122,14 @@ func (a *appModel) sidebarView(progress *ui.Animated) {
 				})
 			})
 
-			// Minimal footer: dot-matrix Caca icon + username + Settings gear.
+			// Minimal footer: dot-matrix Caca icon + username + optional update pill + Settings gear.
 			ui.Row().Style(
 				s.Height(40),
 				s.Shrink(0),
 				s.Width(s.Fill),
 				s.Padding(0, 10, 8, 12),
 				s.Align(s.Center),
-				s.Gap(7),
+				s.Gap(6),
 			).Children(func() {
 				if bmp := getLogoBitmap(); bmp != nil {
 					ui.Image(bmp).Style(s.Size(20, 20), s.Radius(5), s.Shrink(0))
@@ -140,6 +140,52 @@ func (a *appModel) sidebarView(progress *ui.Animated) {
 					s.FontSize(12.5),
 					s.TextColor(colTextMuted),
 					s.SingleLine(true),
+				)
+				ui.Show(
+					func() bool { return a.updateResult.Get().HasUpdate },
+					func() {
+						ui.ButtonBase().Style(
+							s.Height(22),
+							s.Padding(0, 7, 0, 5),
+							s.Radius(999),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Gap(3),
+							s.Shrink(0),
+							s.Cursor(s.CursorPointer),
+							s.Dynamic(func() s.Attr {
+								return s.Of(
+									s.Background(a.accentSoft()),
+									s.TextColor(a.accentInk()),
+									s.Hover(
+										s.Background(a.accentColor()),
+										s.TextColor(a.accentFG()),
+									),
+								)
+							}),
+						).
+							Label(func() string {
+								return a.trf("about.foundUpdate", a.updateResult.Get().LatestVersion)
+							}).
+							Tooltip(func() string {
+								return a.trf("about.foundUpdate", a.updateResult.Get().LatestVersion)
+							}).
+							OnClick(func() {
+								a.settingsTab.Set("about")
+								a.settingsOpen.Set(true)
+							}).
+							Children(func() {
+								ui.Icon(icArrowUp).Style(s.Size(10.5, 10.5), s.Shrink(0))
+								ui.Text(func() string {
+									return "v" + a.updateResult.Get().LatestVersion
+								}).Style(
+									s.Font(colMonoFont),
+									s.FontSize(10.5),
+									s.FontWeight(s.Semibold),
+									s.SingleLine(true),
+								)
+							})
+					},
 				)
 				iconButton(icSettings, 15, a.trFn("nav.settings"), stIconBtn, func() {
 					a.settingsOpen.Set(true)

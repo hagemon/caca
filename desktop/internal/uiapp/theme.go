@@ -107,6 +107,12 @@ func findAccent(id string) accentSpec {
 func (a *appModel) accentColor() s.Color { return findAccent(a.accentID.Get()).Color }
 func (a *appModel) accentFG() s.Color    { return findAccent(a.accentID.Get()).FG }
 func (a *appModel) accentSoft() s.Color  { return findAccent(a.accentID.Get()).Soft }
+func (a *appModel) accentInk() s.Color {
+	if a.accentID.Get() == "sunbeam" {
+		return colStatusTodo
+	}
+	return a.accentColor()
+}
 
 func accentSolidColor(id string, dark bool) s.Color {
 	switch id {

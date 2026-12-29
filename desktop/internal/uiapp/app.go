@@ -494,10 +494,15 @@ func Run(assets Assets) {
 		win.OnClose(func(e *mygo.CloseEvent) {
 			app.handleMainWindowClose(e)
 		})
+		win.OnFocus(func() {
+			app.maybeAutoCheckUpdates()
+		})
 		mygo.App.OnActivate(func(visible bool) {
 			if !visible {
 				app.showMainWindow()
+				return
 			}
+			app.maybeAutoCheckUpdates()
 		})
 
 		if len(logoPNG) > 0 && runtime.GOOS != "darwin" {
@@ -527,6 +532,7 @@ func Run(assets Assets) {
 		})
 
 		app.tryAutoLogin()
+		app.scheduleStartupUpdateCheck()
 	})
 
 	if err := mygo.App.Run(); err != nil {

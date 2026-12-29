@@ -64,6 +64,15 @@ type appModel struct {
 	// Guard so double-clicking a memo card does not also trigger empty-area double-click new memo.
 	lastCardDblClick time.Time
 
+	// Throttled automatic update check state (protected by mu).
+	startedAt          time.Time
+	lastUpdateAttempt  time.Time
+	updateInFlight     bool
+	updateCache        memos.UpdateCheckCache
+	startupUpdateTimer *time.Timer
+	updateNowFn        func() time.Time
+	updateCheckFn      func(ctx context.Context, currentVersion, repo, etag string) updater.CheckResult
+
 	// Image bitmap cache (keyed by resolved URL).
 	imgMu         sync.Mutex
 	imgCache      map[string]*ui.Bitmap
@@ -230,16 +239,35 @@ func newAppModel(store *memos.Store) *appModel {
 	now := time.Now()
 	today := now.Format("2006-01-02")
 
+	var lastCheckedAt time.Time
+	if ts := strings.TrimSpace(cfg.UpdateCache.LastCheckedAt); ts != "" {
+		if parsed, err := time.Parse(time.RFC3339, ts); err == nil {
+			lastCheckedAt = parsed
+		}
+	}
+	initialUpdateResult := updater.ResultFromCache(
+		appVersion,
+		cfg.UpdateCache.LatestVersion,
+		cfg.UpdateCache.ReleaseURL,
+		cfg.UpdateCache.AssetName,
+		cfg.UpdateCache.DownloadURL,
+		cfg.UpdateCache.AssetSize,
+		cfg.UpdateCache.ETag,
+	)
+
 	return &appModel{
-		store:         store,
-		client:        memos.NewClient(cfg.ServerURL, cfg.AccessToken),
-		imgCache:      map[string]*ui.Bitmap{},
-		arcImgPending: map[string]bool{},
-		arcImgFailed:  map[string]bool{},
-		s3SyncedMemos: maps.Clone(cfg.Backup.SyncedMemos),
-		s3MemoSyncMap: maps.Clone(cfg.Backup.MemoSyncMap),
-		s3ViewSyncMap: maps.Clone(cfg.Backup.ViewSyncMap),
-		s3SyncedViews: maps.Clone(cfg.Backup.SyncedViews),
+		store:             store,
+		client:            memos.NewClient(cfg.ServerURL, cfg.AccessToken),
+		startedAt:         now,
+		lastUpdateAttempt: lastCheckedAt,
+		updateCache:       cfg.UpdateCache,
+		imgCache:          map[string]*ui.Bitmap{},
+		arcImgPending:     map[string]bool{},
+		arcImgFailed:      map[string]bool{},
+		s3SyncedMemos:     maps.Clone(cfg.Backup.SyncedMemos),
+		s3MemoSyncMap:     maps.Clone(cfg.Backup.MemoSyncMap),
+		s3ViewSyncMap:     maps.Clone(cfg.Backup.ViewSyncMap),
+		s3SyncedViews:     maps.Clone(cfg.Backup.SyncedViews),
 
 		themeMode:     ui.NewSignal(cfg.Theme),
 		accentID:      ui.NewSignal(cfg.Accent),
@@ -328,7 +356,7 @@ func newAppModel(store *memos.Store) *appModel {
 		updateChecking:   ui.NewSignal(false),
 		updateInstalling: ui.NewSignal(false),
 		updateProgress:   ui.NewSignal(""),
-		updateResult:     ui.NewSignal(updater.CheckResult{}),
+		updateResult:     ui.NewSignal(initialUpdateResult),
 
 		viewModalOpen:   ui.NewSignal(false),
 		viewModalName:   ui.NewSignal(""),
@@ -552,6 +580,9 @@ func (a *appModel) currentS3Config() memos.S3BackupConfig {
 
 func (a *appModel) persistConfig() {
 	todo, done := a.normalizedStatusTags()
+	a.mu.Lock()
+	updateCache := a.updateCache
+	a.mu.Unlock()
 	cfg := memos.Config{
 		ServerURL:            strings.TrimSpace(a.serverURL.Peek()),
 		AccessToken:          strings.TrimSpace(a.loginToken.Peek()),
@@ -569,6 +600,7 @@ func (a *appModel) persistConfig() {
 		CloseAction:          a.closeAction.Peek(),
 		AI:                   a.currentAIConfig(),
 		Backup:               a.currentS3Config(),
+		UpdateCache:          updateCache,
 	}
 	go func() {
 		_ = a.store.Save(cfg)
@@ -721,6 +753,13 @@ func (a *appModel) stopSSE() {
 }
 
 func (a *appModel) close() {
+	a.mu.Lock()
+	t := a.startupUpdateTimer
+	a.startupUpdateTimer = nil
+	a.mu.Unlock()
+	if t != nil {
+		t.Stop()
+	}
 	a.stopSSE()
 }
 
@@ -1790,6 +1829,7 @@ func (a *appModel) showMainWindow() {
 	}
 	w.Show()
 	w.Focus()
+	a.maybeAutoCheckUpdates()
 }
 
 func (a *appModel) handleMainWindowClose(e *mygo.CloseEvent) {
@@ -2005,16 +2045,160 @@ func (a *appModel) applyGlobalShortcut(acc string) error {
 	return nil
 }
 
-// checkUpdates queries GitHub Releases for the latest version of hagemon/caca.
-func (a *appModel) checkUpdates() {
-	if a.updateChecking.Peek() || a.updateInstalling.Peek() {
+const (
+	autoUpdateCheckInterval = time.Hour
+	startupUpdateDelay      = 3 * time.Second
+)
+
+func (a *appModel) now() time.Time {
+	if a.updateNowFn != nil {
+		return a.updateNowFn()
+	}
+	return time.Now()
+}
+
+// scheduleStartupUpdateCheck runs a single delayed silent update check after cold start
+// so it never competes with initial rendering, login, or memo syncing.
+func (a *appModel) scheduleStartupUpdateCheck() {
+	a.mu.Lock()
+	if a.startupUpdateTimer != nil {
+		a.startupUpdateTimer.Stop()
+	}
+	a.startupUpdateTimer = time.AfterFunc(startupUpdateDelay, func() {
+		a.maybeAutoCheckUpdates()
+	})
+	a.mu.Unlock()
+}
+
+// maybeAutoCheckUpdates performs a silent GitHub Releases check if at least 1 hour has
+// elapsed since the last check attempt. Triggered after cold launch and on window wake/focus.
+func (a *appModel) maybeAutoCheckUpdates() {
+	if a.updateInstalling.Peek() {
 		return
 	}
-	a.updateChecking.Set(true)
+	now := a.now()
+	a.mu.Lock()
+	if !a.startedAt.IsZero() && now.Sub(a.startedAt) < startupUpdateDelay-500*time.Millisecond {
+		a.mu.Unlock()
+		return
+	}
+	if a.updateInFlight || (!a.lastUpdateAttempt.IsZero() && now.Sub(a.lastUpdateAttempt) < autoUpdateCheckInterval) {
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	a.runUpdateCheck(true)
+}
+
+// checkUpdates manually queries GitHub Releases for the latest version of hagemon/caca,
+// always bypassing the automatic 1-hour throttle.
+func (a *appModel) checkUpdates() {
+	a.runUpdateCheck(false)
+}
+
+func (a *appModel) runUpdateCheck(silent bool) {
+	if a.updateInstalling.Peek() {
+		return
+	}
+	now := a.now()
+	a.mu.Lock()
+	if a.updateInFlight {
+		a.mu.Unlock()
+		return
+	}
+	a.updateInFlight = true
+	a.lastUpdateAttempt = now
+	cached := a.updateCache
+	checkFn := a.updateCheckFn
+	a.mu.Unlock()
+
+	if checkFn == nil {
+		checkFn = updater.CheckWithETag
+	}
+
+	etag := ""
+	if strings.TrimSpace(cached.ETag) != "" && strings.TrimSpace(cached.LatestVersion) != "" {
+		// Only reuse ETag if we have usable cached metadata (and asset URL when an update exists).
+		preview := updater.ResultFromCache(
+			appVersion,
+			cached.LatestVersion,
+			cached.ReleaseURL,
+			cached.AssetName,
+			cached.DownloadURL,
+			cached.AssetSize,
+			cached.ETag,
+		)
+		if !preview.HasUpdate || strings.TrimSpace(preview.DownloadURL) != "" {
+			etag = cached.ETag
+		}
+	}
+
+	if !silent {
+		a.updateChecking.Set(true)
+	}
+
 	go func() {
-		res := updater.Check(context.Background(), appVersion, updater.DefaultRepo)
+		res := checkFn(context.Background(), appVersion, updater.DefaultRepo, etag)
+		checkedAt := a.now().UTC().Format(time.RFC3339)
+
+		a.mu.Lock()
+		a.updateInFlight = false
+		if res.NotModified {
+			a.updateCache.LastCheckedAt = checkedAt
+			if res.ETag != "" {
+				a.updateCache.ETag = res.ETag
+			}
+			curCache := a.updateCache
+			a.mu.Unlock()
+
+			resolved := updater.ResultFromCache(
+				appVersion,
+				curCache.LatestVersion,
+				curCache.ReleaseURL,
+				curCache.AssetName,
+				curCache.DownloadURL,
+				curCache.AssetSize,
+				curCache.ETag,
+			)
+			a.persistConfig()
+			a.post(func() {
+				if !silent {
+					a.updateChecking.Set(false)
+				}
+				if resolved.Checked {
+					a.updateResult.Set(resolved)
+				}
+			})
+			return
+		}
+
+		if res.Error != "" {
+			a.mu.Unlock()
+			a.post(func() {
+				if !silent {
+					a.updateChecking.Set(false)
+					a.updateResult.Set(res)
+				}
+			})
+			return
+		}
+
+		a.updateCache = memos.UpdateCheckCache{
+			LastCheckedAt: checkedAt,
+			ETag:          res.ETag,
+			LatestVersion: res.LatestVersion,
+			ReleaseURL:    res.ReleaseURL,
+			AssetName:     res.AssetName,
+			DownloadURL:   res.DownloadURL,
+			AssetSize:     res.AssetSize,
+		}
+		a.mu.Unlock()
+
+		a.persistConfig()
 		a.post(func() {
-			a.updateChecking.Set(false)
+			if !silent {
+				a.updateChecking.Set(false)
+			}
 			a.updateResult.Set(res)
 		})
 	}()
