@@ -281,8 +281,8 @@ func (a *appModel) memoCardView(memoName string) {
 
 			keepVisible := func() bool { return confirmDeleteSig.Get() || copiedSig.Get() }
 
-			// Sunbeam proximity grouping: 2px inside semantic groups, 8px between groups (no dividers or '...').
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
+			// Grouped actions separated by subtle 1px hairlines: [Todo][Done] | [Copy][Pin][Edit] | [Delete->Confirm].
+			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
 				// Group 1: Dual mutually-exclusive Todo / Done toggles.
 				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 					ui.ButtonBase().Style(
@@ -351,6 +351,8 @@ func (a *appModel) memoCardView(memoName string) {
 						}).
 						Children(func() { ui.Icon(icCheckCircle).Style(s.Size(14, 14)) })
 				})
+
+				a.cardActionDivider(keepVisible)
 
 				// Group 2: Copy, Pin, Edit.
 				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
@@ -424,6 +426,8 @@ func (a *appModel) memoCardView(memoName string) {
 						}).
 						Children(func() { ui.Icon(icEdit).Style(s.Size(13, 13)) })
 				})
+
+				a.cardActionDivider(keepVisible)
 
 				// Group 3: Inline two-click Delete -> Confirm button (no modal!).
 				a.inlineDeleteButton(icTrash, 13, false, confirmDeleteSig, keepVisible, markAction, func() {
@@ -872,8 +876,8 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 
 			keepVisible := func() bool { return confirmDeleteSig.Get() || copiedSig.Get() }
 
-			// Unified hover actions: [Copy][Pin][Edit]  [Delete->Confirm] (no '...').
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
+			// Unified hover actions: [Copy][Pin][Edit] | [Delete->Confirm] (no '...').
+			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 					a.inlineCopyButton(copiedSig, keepVisible, markAction, func() {
 						if m := peekMemo(); m.Name != "" {
@@ -945,6 +949,8 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 						}).
 						Children(func() { ui.Icon(icEdit).Style(s.Size(12.5, 12.5)) })
 				})
+
+				a.cardActionDivider(keepVisible)
 
 				a.inlineDeleteButton(icTrash, 12.5, false, confirmDeleteSig, keepVisible, markAction, func() {
 					if m := peekMemo(); m.Name != "" {
@@ -1018,6 +1024,25 @@ func (a *appModel) compactStatusMemoRow(memoName string) {
 			})
 		})
 	})
+}
+
+// cardActionDivider renders a subtle 1px vertical hairline between semantic action groups on hover.
+func (a *appModel) cardActionDivider(keepVisible func() bool) {
+	ui.Box().Style(
+		s.Width(1),
+		s.Height(12),
+		s.Margin(0, 1),
+		s.Radius(0.5),
+		s.Background(colBorder),
+		s.Shrink(0),
+		stCalFade,
+		s.Dynamic(func() s.Attr {
+			if keepVisible != nil && keepVisible() {
+				return s.Opacity(0.75)
+			}
+			return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(0.75)))
+		}),
+	)
 }
 
 // inlineCopyButton copies memo Markdown and switches to a green checkmark for 1.2s as quiet in-place feedback.
