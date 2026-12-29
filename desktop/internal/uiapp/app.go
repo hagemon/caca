@@ -435,6 +435,10 @@ func Run(assets Assets) {
 	applyAssets(assets)
 	debug.SetGCPercent(50)
 
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
 	configDir, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil || configDir == "" {
 		home, _ := os.UserHomeDir()
@@ -447,6 +451,11 @@ func Run(assets Assets) {
 
 	app := newAppModel(store)
 	defer app.close()
+
+	// mygo dispatches OnSecondInstance via App.WhenReady on the main UI thread.
+	mygo.App.OnSecondInstance(func(_ []string, _ string) {
+		app.showMainWindow()
+	})
 
 	mygo.App.WhenReady(func() {
 		switch app.themeMode.Peek() {

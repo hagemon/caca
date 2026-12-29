@@ -1763,6 +1763,11 @@ func (a *appModel) syncTrayVisibility() {
 	if err != nil {
 		return
 	}
+	if runtime.GOOS != "darwin" {
+		tr.OnClick(func() {
+			a.showMainWindow()
+		})
+	}
 	a.mu.Lock()
 	a.tray = tr
 	a.mu.Unlock()
@@ -1780,6 +1785,9 @@ func (a *appModel) showMainWindow() {
 		mygo.App.Dock.Show()
 	}
 	mygo.App.Focus()
+	if w.IsMinimized() {
+		w.Restore()
+	}
 	w.Show()
 	w.Focus()
 }
