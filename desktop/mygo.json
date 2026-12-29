@@ -1,7 +1,7 @@
 {
   "name": "Caca",
   "identifier": "app.caca.memos",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "icon": "assets/icon.png",
   "out": "build"
 }
