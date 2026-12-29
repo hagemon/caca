@@ -16,18 +16,57 @@ import (
 
 // DecomposedTask represents a single actionable todo memo parsed from free-form text.
 type DecomposedTask struct {
-	Date    string `json:"date"`    // YYYY-MM-DD
-	Content string `json:"content"` // clean task description (without any #tags)
+	Date    string `json:"date"`              // YYYY-MM-DD
+	Title   string `json:"title"`             // ultra-concise core action title (e.g. "提交专家考评表")
+	Content string `json:"content,omitempty"` // remaining details/recipient/notes (e.g. "交给综合部小张")
 }
 
-// FormattedMarkdown returns the final memo content containing ONLY the configured todo tag.
-func (t DecomposedTask) FormattedMarkdown(todoTag string) string {
+// DisplayTitle returns the concise task title (falling back to the first line of Content if Title is empty).
+func (t DecomposedTask) DisplayTitle() string {
+	if title := stripAllTags(t.Title); title != "" {
+		return title
+	}
+	if body := stripAllTags(t.Content); body != "" {
+		if nl := strings.IndexByte(body, '\n'); nl >= 0 {
+			return strings.TrimSpace(body[:nl])
+		}
+		return body
+	}
+	return ""
+}
+
+// DisplayDetail returns the optional supporting details below the title.
+func (t DecomposedTask) DisplayDetail() string {
+	title := stripAllTags(t.Title)
 	body := stripAllTags(t.Content)
+	if title == "" {
+		if nl := strings.IndexByte(body, '\n'); nl >= 0 {
+			return strings.TrimSpace(body[nl+1:])
+		}
+		return ""
+	}
+	if body == title {
+		return ""
+	}
+	return body
+}
+
+// FormattedMarkdown returns the final memo content containing Title, optional Content details,
+// and ONLY the configured todo tag.
+func (t DecomposedTask) FormattedMarkdown(todoTag string) string {
 	tag := memos.SanitizeTag(todoTag)
 	if tag == "" {
 		tag = "todo"
 	}
-	return memos.AppendTag(body, tag)
+	title := t.DisplayTitle()
+	detail := t.DisplayDetail()
+	if title == "" {
+		return "#" + tag
+	}
+	if detail == "" {
+		return memos.AppendTag(title, tag)
+	}
+	return title + "\n" + detail + "\n#" + tag
 }
 
 func stripAllTags(content string) string {
@@ -72,9 +111,13 @@ Given the user's free-form note, extract and decompose it into concrete, indepen
 Rules:
 1. Resolve relative dates ("今天/today", "明天/tomorrow", "后天", "周五/Friday", "下周一", "1月5日", etc.) strictly relative to the reference date %s.
 2. If a task has no specific date mentioned, assign it to %s.
-3. Keep each task's "content" concise, clear, and written in the same language as the user's input. Do NOT include any hashtags or #tags (not even "#%s"); the todo tag will be added automatically.
-4. Return ONLY a valid JSON array with no extra prose or explanation, formatted exactly as:
-[{"date":"YYYY-MM-DD","content":"..."}]`, baseDate, weekday, baseDate, baseDate, todoTag)
+3. Split each task into two fields in the same language as the user's input:
+   - "title": Keep ONLY the most essential, ultra-concise core action (verb + core object, e.g., 4-10 Chinese characters or 2-5 English words). Strip out dates, recipients, departments, locations, and secondary details from "title".
+   - "content": Put the remaining details (who to hand it to, department, location, requirements, notes, etc.) here. If there are no extra details beyond the title, set "content" to "".
+   Example: Input "1月5日前将专家考评表交给综合部小张" -> {"date":"YYYY-01-05","title":"提交专家考评表","content":"交给综合部小张"}
+4. Do NOT include any hashtags or #tags (not even "#%s") in "title" or "content"; the todo tag will be added automatically.
+5. Return ONLY a valid JSON array with no extra prose or explanation, formatted exactly as:
+[{"date":"YYYY-MM-DD","title":"...","content":"..."}]`, baseDate, weekday, baseDate, baseDate, todoTag)
 
 	raw, err := chatComplete(ctx, cfg, systemPrompt, inputText)
 	if err != nil {
@@ -257,8 +300,9 @@ func parseDecomposedJSON(raw, fallbackDate string) ([]DecomposedTask, error) {
 
 	cleaned := make([]DecomposedTask, 0, len(tasks))
 	for _, item := range tasks {
-		content := stripAllTags(item.Content)
-		if content == "" {
+		title := item.DisplayTitle()
+		detail := item.DisplayDetail()
+		if title == "" {
 			continue
 		}
 		dateStr := strings.TrimSpace(item.Date)
@@ -267,7 +311,8 @@ func parseDecomposedJSON(raw, fallbackDate string) ([]DecomposedTask, error) {
 		}
 		cleaned = append(cleaned, DecomposedTask{
 			Date:    dateStr,
-			Content: content,
+			Title:   title,
+			Content: detail,
 		})
 	}
 	return cleaned, nil

@@ -471,36 +471,51 @@ func (a *appModel) quickCaptureView() {
 								for idx, item := range tasks {
 									i := idx
 									task := item
-									ui.Row().Style(
+									title := task.DisplayTitle()
+									detail := task.DisplayDetail()
+									ui.Column().Style(
 										s.Width(s.Fill),
-										s.Padding(6, 8),
+										s.Padding(7, 9),
 										s.Radius(8),
 										s.Background(colBackground),
 										s.BorderWidth(1),
 										s.BorderColor(colBorder),
-										s.Align(s.Center),
-										s.Gap(7),
+										s.Gap(3),
 									).Children(func() {
-										ui.Box().Style(
-											s.Padding(2, 6),
-											s.Radius(5),
-											s.Background(colFlatFace),
-											s.Shrink(0),
+										ui.Row().Style(
+											s.Width(s.Fill),
+											s.Align(s.Center),
+											s.Gap(7),
 										).Children(func() {
-											ui.Text(task.Date).Style(s.Font(colMonoFont), s.FontSize(10.5), s.TextColor(colTextMuted))
+											ui.Box().Style(
+												s.Padding(2, 6),
+												s.Radius(5),
+												s.Background(colFlatFace),
+												s.Shrink(0),
+											).Children(func() {
+												ui.Text(task.Date).Style(s.Font(colMonoFont), s.FontSize(10.5), s.TextColor(colTextMuted))
+											})
+											ui.Text(title).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(colText), s.SingleLine(true))
+											ui.Box().Style(
+												s.Padding(1, 6),
+												s.Radius(9),
+												s.Background(colStatusTodoBG),
+												s.Shrink(0),
+											).Children(func() {
+												ui.Text("#" + todoT).Style(s.FontSize(10.5), s.TextColor(colStatusTodo))
+											})
+											iconButton(icClose, 11, a.trFn("common.close"), stIconBtnSm, func() {
+												a.removeDecomposedTask(i)
+											})
 										})
-										ui.Text(task.Content).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.TextColor(colText), s.SingleLine(true))
-										ui.Box().Style(
-											s.Padding(1, 6),
-											s.Radius(9),
-											s.Background(colStatusTodoBG),
-											s.Shrink(0),
-										).Children(func() {
-											ui.Text("#" + todoT).Style(s.FontSize(10.5), s.TextColor(colStatusTodo))
-										})
-										iconButton(icClose, 11, a.trFn("common.close"), stIconBtnSm, func() {
-											a.removeDecomposedTask(i)
-										})
+										if detail != "" {
+											ui.Text(detail).Style(
+												s.Width(s.Fill),
+												s.FontSize(11.5),
+												s.LineHeight(1.4),
+												s.TextColor(colTextMuted),
+											)
+										}
 									})
 								}
 							})

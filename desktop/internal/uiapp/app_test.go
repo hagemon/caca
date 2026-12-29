@@ -264,12 +264,18 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	if _, ok := qtt.Find("任务拆解"); !ok {
 		t.Fatal("expected Task Decompose button always visible in quick capture window")
 	}
-	// Verify decomposed tasks preview UI renders cleanly.
+	// Verify decomposed tasks preview UI renders cleanly with concise Title + supporting Content details.
 	app.quickTasks.Set([]ai.DecomposedTask{
-		{Date: "2026-12-29", Content: "写周报"},
-		{Date: "2026-12-30", Content: "买鸟粮"},
+		{Date: "2027-01-05", Title: "提交专家考评表", Content: "交给综合部小张"},
+		{Date: "2026-12-30", Title: "买鸟粮"},
 	})
 	qtt.Frame()
+	if _, ok := qtt.Find("提交专家考评表"); !ok {
+		t.Fatal("expected concise task title in decomposed task preview")
+	}
+	if _, ok := qtt.Find("交给综合部小张"); !ok {
+		t.Fatal("expected supporting detail content in decomposed task preview")
+	}
 	if _, ok := qtt.Find("发布全部 (2)"); !ok {
 		t.Fatal("expected '发布全部 (2)' button in decomposed task preview")
 	}
