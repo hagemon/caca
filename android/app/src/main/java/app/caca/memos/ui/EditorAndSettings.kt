@@ -109,7 +109,7 @@ fun LoginScreen(state: CacaAppState) {
         verticalArrangement = Arrangement.Center,
     ) {
         Image(
-            painter = painterResource(id = R.mipmap.ic_launcher),
+            painter = painterResource(id = R.drawable.caca_logo),
             contentDescription = "Caca",
             modifier = Modifier
                 .size(72.dp)
@@ -905,7 +905,7 @@ fun SettingsScreen(state: CacaAppState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
-                    painter = painterResource(id = R.mipmap.ic_launcher),
+                    painter = painterResource(id = R.drawable.caca_logo),
                     contentDescription = "Caca",
                     modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)),
                 )
