@@ -1,0 +1,579 @@
+package app.caca.memos.ui
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.caca.memos.BuildConfig
+import app.caca.memos.data.AppConfig
+import app.caca.memos.data.Attachment
+import app.caca.memos.data.InstanceProfile
+import app.caca.memos.data.Memo
+import app.caca.memos.data.MemoView
+import app.caca.memos.data.MemosClient
+import app.caca.memos.data.PrefsStore
+import app.caca.memos.data.TagStat
+import app.caca.memos.data.UpdateCache
+import app.caca.memos.data.UpdateResult
+import app.caca.memos.data.compareSemver
+import app.caca.memos.data.localDateToIsoTime
+import app.caca.memos.data.parseIsoLocalDate
+import app.caca.memos.data.toggleStatusTagContent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+
+enum class BottomTab { CALENDAR, TIMELINE, TASKS, ORGANIZE }
+
+enum class CalendarGestureMode { MONTH, WEEK, EXPANDED }
+
+class CacaAppState(private val appContext: Context) {
+    val store = PrefsStore(appContext)
+    val client = MemosClient()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var config: AppConfig = store.load()
+
+    // Theme & i18n
+    var themeMode by mutableStateOf(config.themeMode)
+    var accentId by mutableStateOf(config.accentId)
+    var language by mutableStateOf(config.language)
+
+    // Auth
+    var loggedIn by mutableStateOf(false)
+    var autoLoggingIn by mutableStateOf(false)
+    var loginBusy by mutableStateOf(false)
+    var loginError by mutableStateOf("")
+    var serverUrlInput by mutableStateOf(config.serverUrl)
+    var tokenInput by mutableStateOf(config.accessToken)
+    var usernameInput by mutableStateOf(config.username)
+    var passwordInput by mutableStateOf(config.password)
+    var currentUser by mutableStateOf(app.caca.memos.data.User())
+    var instanceProfile by mutableStateOf(InstanceProfile())
+
+    // Navigation & overlays
+    var activeTab by mutableStateOf(BottomTab.CALENDAR)
+    var settingsOpen by mutableStateOf(false)
+    var editorOpen by mutableStateOf(false)
+    var editingMemo by mutableStateOf<Memo?>(null)
+    var editorInitialDate by mutableStateOf(LocalDate.now())
+    var actionSheetMemo by mutableStateOf<Memo?>(null)
+    var lightboxImage by mutableStateOf<Pair<String, String>?>(null)
+
+    // Calendar state (3-state vertical gesture!)
+    var calMonth by mutableStateOf(YearMonth.now())
+    var calSelectedDay by mutableStateOf<LocalDate?>(LocalDate.now())
+    var calGestureMode by mutableStateOf(CalendarGestureMode.MONTH)
+    var calDayCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+    var monthMemosByDay by mutableStateOf<Map<String, List<Memo>>>(emptyMap())
+    var calRefreshing by mutableStateOf(false)
+
+    // Timeline + Filter state
+    var timelineMemos by mutableStateOf<List<Memo>>(emptyList())
+    var timelineNextToken by mutableStateOf("")
+    var timelineSearch by mutableStateOf("")
+    var timelineFilterView by mutableStateOf<MemoView?>(null)
+    var timelineFilterTag by mutableStateOf<String?>(null)
+    var timelineRefreshing by mutableStateOf(false)
+    var timelineLoadingMore by mutableStateOf(false)
+
+    // Tasks (#todo / #done) state
+    var tasksTabMode by mutableStateOf("todo") // "todo" | "done"
+    var todoMemos by mutableStateOf<List<Memo>>(emptyList())
+    var doneMemos by mutableStateOf<List<Memo>>(emptyList())
+    var tasksRefreshing by mutableStateOf(false)
+
+    // Organize (Views & Tags)
+    var memoViews by mutableStateOf<List<MemoView>>(emptyList())
+    var tagStats by mutableStateOf<List<TagStat>>(emptyList())
+    var organizeRefreshing by mutableStateOf(false)
+
+    // Update checker (1-hour throttled + ETag 304)
+    var updateChecking by mutableStateOf(false)
+    var updateResult by mutableStateOf(hydrateUpdateCache(config.updateCache))
+    private var lastUpdateAttemptMs: Long = config.updateCache.lastCheckedAt
+    private var updateInFlight = false
+    private val startedAtMs = System.currentTimeMillis()
+
+    init {
+        if (config.serverUrl.isNotBlank() &&
+            (config.accessToken.isNotBlank() || (config.username.isNotBlank() && config.password.isNotBlank()))
+        ) {
+            autoLoggingIn = true
+            scope.launch {
+                performLogin(config.serverUrl, config.accessToken, config.username, config.password, silent = false)
+                autoLoggingIn = false
+            }
+        }
+        scope.launch {
+            delay(3000)
+            maybeAutoCheckUpdates()
+        }
+    }
+
+    fun tr(key: String, vararg args: Any): String = I18n.tr(language, key, *args)
+
+    fun showToast(msg: String) {
+        if (msg.isNotBlank()) {
+            Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun persistConfig() {
+        config = config.copy(
+            serverUrl = serverUrlInput.trim(),
+            accessToken = tokenInput.trim(),
+            username = usernameInput.trim(),
+            password = passwordInput,
+            themeMode = themeMode,
+            accentId = accentId,
+            language = language,
+        )
+        store.save(config)
+    }
+
+    fun updateThemeMode(mode: String) {
+        themeMode = mode
+        persistConfig()
+    }
+
+    fun updateAccent(id: String) {
+        accentId = id
+        persistConfig()
+    }
+
+    fun updateLanguage(lang: String) {
+        language = lang
+        persistConfig()
+    }
+
+    fun submitLogin() {
+        if (loginBusy) return
+        scope.launch {
+            performLogin(serverUrlInput, tokenInput, usernameInput, passwordInput, silent = false)
+        }
+    }
+
+    private suspend fun performLogin(
+        url: String,
+        token: String,
+        username: String,
+        password: String,
+        silent: Boolean,
+    ) {
+        loginBusy = true
+        loginError = ""
+        try {
+            val (user, profile) = client.login(url, token, username, password)
+            currentUser = user
+            instanceProfile = profile
+            serverUrlInput = client.currentBaseUrl()
+            tokenInput = token.trim()
+            usernameInput = username.trim()
+            passwordInput = password
+            loggedIn = true
+            persistConfig()
+            refreshAllData()
+        } catch (e: Exception) {
+            if (!silent) {
+                loginError = e.message ?: e.javaClass.simpleName
+            }
+            loggedIn = false
+        } finally {
+            loginBusy = false
+        }
+    }
+
+    fun logout() {
+        scope.launch {
+            client.signOut()
+            loggedIn = false
+            settingsOpen = false
+            editorOpen = false
+            tokenInput = ""
+            passwordInput = ""
+            currentUser = app.caca.memos.data.User()
+            monthMemosByDay = emptyMap()
+            timelineMemos = emptyList()
+            todoMemos = emptyList()
+            doneMemos = emptyList()
+            memoViews = emptyList()
+            tagStats = emptyList()
+            calDayCounts = emptyMap()
+            persistConfig()
+        }
+    }
+
+    fun refreshAllData() {
+        if (!loggedIn) return
+        scope.launch { loadStatsAndViews() }
+        scope.launch { loadCalendarMonth(calMonth) }
+        scope.launch { loadTimeline(reset = true) }
+        scope.launch { loadTasks() }
+    }
+
+    suspend fun loadStatsAndViews() {
+        val uName = currentUser.normalizedName()
+        if (uName.isEmpty()) return
+        organizeRefreshing = true
+        try {
+            val stats = runCatching { client.getUserStats(uName) }.getOrNull()
+            if (stats != null) {
+                val counts = HashMap<String, Int>()
+                for (ts in stats.memoDisplayTimestamps) {
+                    val d = parseIsoLocalDate(ts)?.toString() ?: continue
+                    counts[d] = (counts[d] ?: 0) + 1
+                }
+                calDayCounts = counts
+                tagStats = stats.tagCount.entries
+                    .map { TagStat(it.key, it.value) }
+                    .sortedWith(compareByDescending<TagStat> { it.count }.thenBy { it.name.lowercase() })
+            }
+            val views = runCatching { client.listMemoViews(uName) }.getOrNull()
+            if (views != null) {
+                memoViews = views
+            }
+        } finally {
+            organizeRefreshing = false
+        }
+    }
+
+    fun switchCalendarMonth(target: YearMonth) {
+        calMonth = target
+        if (calSelectedDay != null && YearMonth.from(calSelectedDay) != target) {
+            calSelectedDay = target.atDay(1)
+        }
+        scope.launch { loadCalendarMonth(target) }
+    }
+
+    fun jumpCalendarToday() {
+        val today = LocalDate.now()
+        calMonth = YearMonth.from(today)
+        calSelectedDay = today
+        scope.launch { loadCalendarMonth(calMonth) }
+    }
+
+    fun onTapCalendarDay(date: LocalDate) {
+        if (YearMonth.from(date) != calMonth) {
+            calMonth = YearMonth.from(date)
+            calSelectedDay = date
+            scope.launch { loadCalendarMonth(calMonth) }
+            return
+        }
+        // Desktop parity: tapping the already-selected day in normal month mode toggles to Whole Month!
+        if (calGestureMode == CalendarGestureMode.MONTH && calSelectedDay == date) {
+            calSelectedDay = null
+        } else {
+            calSelectedDay = date
+        }
+    }
+
+    fun calendarVisibleMemos(): List<Memo> {
+        val sel = calSelectedDay
+        return if (sel != null) {
+            monthMemosByDay[sel.toString()].orEmpty()
+        } else {
+            monthMemosByDay.values.flatten().sortedByDescending { it.effectiveTime }
+        }
+    }
+
+    suspend fun loadCalendarMonth(ym: YearMonth) {
+        if (!loggedIn) return
+        calRefreshing = true
+        try {
+            val zone = ZoneId.systemDefault()
+            val startEpoch = ym.atDay(1).atStartOfDay(zone).toEpochSecond()
+            val endEpoch = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toEpochSecond()
+            val filter = "created_ts >= $startEpoch && created_ts < $endEpoch"
+            val collected = mutableListOf<Memo>()
+            var pageTok = ""
+            var guard = 0
+            while (guard < 6) {
+                val (batch, next) = client.listMemos(pageSize = 100, pageToken = pageTok, filter = filter)
+                collected.addAll(batch)
+                if (next.isBlank() || batch.isEmpty()) break
+                pageTok = next
+                guard++
+            }
+            val grouped = HashMap<String, MutableList<Memo>>()
+            for (m in collected) {
+                val key = m.dayKey()
+                if (key.isNotEmpty()) {
+                    grouped.computeIfAbsent(key) { mutableListOf() }.add(m)
+                }
+            }
+            grouped.values.forEach { list ->
+                list.sortWith(compareByDescending<Memo> { it.pinned }.thenByDescending { it.effectiveTime })
+            }
+            monthMemosByDay = grouped
+        } catch (e: Exception) {
+            showToast(e.message ?: "加载月历失败")
+        } finally {
+            calRefreshing = false
+        }
+    }
+
+    fun setTimelineFilter(view: MemoView? = null, tag: String? = null) {
+        timelineFilterView = view
+        timelineFilterTag = tag
+        activeTab = BottomTab.TIMELINE
+        scope.launch { loadTimeline(reset = true) }
+    }
+
+    fun setSearchQuery(q: String) {
+        timelineSearch = q
+        scope.launch { loadTimeline(reset = true) }
+    }
+
+    suspend fun loadTimeline(reset: Boolean) {
+        if (!loggedIn) return
+        if (reset) {
+            timelineRefreshing = true
+        } else {
+            if (timelineLoadingMore || timelineNextToken.isBlank()) return
+            timelineLoadingMore = true
+        }
+        try {
+            val filters = mutableListOf<String>()
+            timelineFilterView?.filter?.trim()?.takeIf { it.isNotEmpty() }?.let { filters.add("($it)") }
+            timelineFilterTag?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                val esc = it.replace("'", "\\'")
+                filters.add("tag in ['$esc']")
+            }
+            timelineSearch.trim().takeIf { it.isNotEmpty() }?.let {
+                val esc = it.replace("\"", "\\\"")
+                filters.add("content.contains(\"$esc\")")
+            }
+            val combined = filters.joinToString(" && ")
+            val (batch, next) = client.listMemos(
+                pageSize = 30,
+                pageToken = if (reset) "" else timelineNextToken,
+                filter = combined,
+            )
+            timelineMemos = if (reset) batch else (timelineMemos + batch).distinctBy { it.name }
+            timelineNextToken = next
+        } catch (e: Exception) {
+            showToast(e.message ?: "加载时间线失败")
+        } finally {
+            timelineRefreshing = false
+            timelineLoadingMore = false
+        }
+    }
+
+    suspend fun loadTasks() {
+        if (!loggedIn) return
+        tasksRefreshing = true
+        try {
+            val (todos, _) = client.listMemos(pageSize = 100, filter = "tag in ['todo']")
+            val (dones, _) = client.listMemos(pageSize = 100, filter = "tag in ['done']")
+            // Desktop parity: #todo earliest -> latest, #done latest -> earliest
+            todoMemos = todos.sortedBy { it.effectiveTime }
+            doneMemos = dones.sortedByDescending { it.effectiveTime }
+        } catch (e: Exception) {
+            showToast(e.message ?: "加载待办失败")
+        } finally {
+            tasksRefreshing = false
+        }
+    }
+
+    fun openNewEditor(date: LocalDate = calSelectedDay ?: LocalDate.now()) {
+        editingMemo = null
+        editorInitialDate = date
+        editorOpen = true
+    }
+
+    fun openEditEditor(memo: Memo) {
+        editingMemo = memo
+        editorInitialDate = memo.localDate() ?: LocalDate.now()
+        editorOpen = true
+    }
+
+    suspend fun saveMemoFromEditor(
+        content: String,
+        date: LocalDate,
+        pinned: Boolean,
+        attachments: List<Attachment>,
+    ): Result<Memo> = runCatching {
+        val editing = editingMemo
+        val isoTime = localDateToIsoTime(date)
+        val saved = if (editing == null) {
+            client.createMemo(
+                content = content,
+                visibility = "PRIVATE",
+                pinned = pinned,
+                displayTime = isoTime,
+                attachments = attachments,
+            )
+        } else {
+            val dateChanged = editing.localDate() != date
+            val updated = client.updateMemo(
+                memoName = editing.name,
+                content = content,
+                pinned = pinned,
+                displayTime = if (dateChanged) isoTime else null,
+            )
+            if (attachments.map { it.name } != editing.attachments.map { it.name }) {
+                client.setMemoAttachments(editing.name, attachments)
+            }
+            updated
+        }
+        editorOpen = false
+        editingMemo = null
+        refreshAllData()
+        saved
+    }
+
+    fun toggleTodoOrDone(memo: Memo, targetTag: String) {
+        val opposite = if (targetTag == "todo") "done" else "todo"
+        val nextContent = toggleStatusTagContent(memo.content, targetTag, opposite)
+        scope.launch {
+            try {
+                client.updateMemo(memoName = memo.name, content = nextContent)
+                refreshAllData()
+            } catch (e: Exception) {
+                showToast(e.message ?: "更新状态失败")
+            }
+        }
+    }
+
+    fun toggleMemoCheckbox(memo: Memo, lineIndex: Int) {
+        val nextContent = toggleCheckboxAtLine(memo.content, lineIndex)
+        if (nextContent == memo.content) return
+        scope.launch {
+            try {
+                client.updateMemo(memoName = memo.name, content = nextContent)
+                refreshAllData()
+            } catch (e: Exception) {
+                showToast(e.message ?: "更新待办框失败")
+            }
+        }
+    }
+
+    fun togglePin(memo: Memo) {
+        scope.launch {
+            try {
+                client.updateMemo(memoName = memo.name, pinned = !memo.pinned)
+                refreshAllData()
+            } catch (e: Exception) {
+                showToast(e.message ?: "置顶操作失败")
+            }
+        }
+    }
+
+    fun deleteMemo(memo: Memo) {
+        scope.launch {
+            try {
+                client.deleteMemo(memo.name)
+                refreshAllData()
+            } catch (e: Exception) {
+                showToast(e.message ?: "删除失败")
+            }
+        }
+    }
+
+    fun createView(title: String, filter: String) {
+        val uName = currentUser.normalizedName()
+        if (uName.isEmpty() || title.isBlank()) return
+        scope.launch {
+            try {
+                client.createMemoView(uName, title, filter)
+                loadStatsAndViews()
+            } catch (e: Exception) {
+                showToast(e.message ?: "创建视图失败")
+            }
+        }
+    }
+
+    fun deleteView(view: MemoView) {
+        scope.launch {
+            try {
+                client.deleteMemoView(view.name)
+                if (timelineFilterView?.name == view.name) {
+                    timelineFilterView = null
+                }
+                loadStatsAndViews()
+            } catch (e: Exception) {
+                showToast(e.message ?: "删除视图失败")
+            }
+        }
+    }
+
+    // ===== 1-hour Throttled Auto-Update Check (Desktop Parity) =====
+    private fun hydrateUpdateCache(cache: UpdateCache): UpdateResult {
+        if (cache.latestVersion.isBlank()) return UpdateResult()
+        val cmp = compareSemver(cache.latestVersion, BuildConfig.VERSION_NAME)
+        return if (cmp > 0) {
+            UpdateResult(
+                checked = true,
+                hasUpdate = true,
+                latestVersion = cache.latestVersion,
+                releaseUrl = cache.releaseUrl,
+                etag = cache.etag,
+            )
+        } else {
+            UpdateResult(
+                checked = true,
+                isLatest = true,
+                latestVersion = cache.latestVersion,
+                releaseUrl = cache.releaseUrl,
+                etag = cache.etag,
+            )
+        }
+    }
+
+    fun maybeAutoCheckUpdates() {
+        val now = System.currentTimeMillis()
+        if (now - startedAtMs < 2500L) return
+        if (updateInFlight) return
+        if (lastUpdateAttemptMs > 0L && now - lastUpdateAttemptMs < 3_600_000L) return
+        runUpdateCheck(silent = true)
+    }
+
+    fun checkUpdatesManual() {
+        runUpdateCheck(silent = false)
+    }
+
+    private fun runUpdateCheck(silent: Boolean) {
+        if (updateInFlight) return
+        updateInFlight = true
+        lastUpdateAttemptMs = System.currentTimeMillis()
+        if (!silent) updateChecking = true
+        val cached = config.updateCache
+        val etag = if (cached.latestVersion.isNotBlank()) cached.etag else ""
+
+        scope.launch {
+            try {
+                val res = client.checkGithubUpdate(BuildConfig.VERSION_NAME, etag)
+                val now = System.currentTimeMillis()
+                if (res.notModified) {
+                    val nextCache = cached.copy(lastCheckedAt = now, etag = res.etag.ifBlank { cached.etag })
+                    config = config.copy(updateCache = nextCache)
+                    store.save(config)
+                    val hydrated = hydrateUpdateCache(nextCache)
+                    if (hydrated.checked) updateResult = hydrated
+                } else if (res.error.isNotEmpty()) {
+                    if (!silent) updateResult = res
+                } else {
+                    val nextCache = UpdateCache(
+                        lastCheckedAt = now,
+                        etag = res.etag,
+                        latestVersion = res.latestVersion,
+                        releaseUrl = res.releaseUrl,
+                    )
+                    config = config.copy(updateCache = nextCache)
+                    store.save(config)
+                    updateResult = res
+                }
+            } finally {
+                updateInFlight = false
+                if (!silent) updateChecking = false
+            }
+        }
+    }
+}
