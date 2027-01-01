@@ -27,7 +27,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -247,11 +250,29 @@ private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit
 @Composable
 fun TasksTab(state: CacaAppState) {
     val p = LocalSunbeam.current
-    val isTodo = state.tasksTabMode == "todo"
-    val itemsList = if (isTodo) state.todoMemos else state.doneMemos
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = if (state.tasksTabMode == "done") 1 else 0,
+        pageCount = { 2 },
+    )
+
+    LaunchedEffect(pagerState.currentPage) {
+        val nextMode = if (pagerState.currentPage == 1) "done" else "todo"
+        if (state.tasksTabMode != nextMode) {
+            state.tasksTabMode = nextMode
+        }
+    }
+    LaunchedEffect(state.tasksTabMode) {
+        val wantPage = if (state.tasksTabMode == "done") 1 else 0
+        if (pagerState.currentPage != wantPage && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(wantPage)
+        }
+    }
+
+    val isTodo = pagerState.currentPage == 0
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        // Clean Top Bar — NO AI button (reserved for future Android home widget!)
+        // Clean Top Bar — NO AI button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -274,7 +295,7 @@ fun TasksTab(state: CacaAppState) {
             }
         }
 
-        // Segmented Todo / Done Switch
+        // Segmented Todo / Done Switch synced with HorizontalPager
         Row(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
@@ -287,73 +308,71 @@ fun TasksTab(state: CacaAppState) {
                 label = "${state.tr("tasks.todo")} ${state.todoMemos.size}",
                 dotColor = p.todo,
                 selected = isTodo,
-                onClick = { state.tasksTabMode = "todo" },
+                onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
             )
             TaskSegmentPill(
                 label = "${state.tr("tasks.done")} ${state.doneMemos.size}",
                 dotColor = p.done,
                 selected = !isTodo,
-                onClick = { state.tasksTabMode = "done" },
+                onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
             )
         }
 
-        PullToRefreshBox(
-            isRefreshing = state.tasksRefreshing,
-            onRefresh = { state.scope.launch { state.loadTasks() } },
+        HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item(key = "sortHint") {
-                    Text(
-                        text = if (isTodo) state.tr("tasks.sortTodo") else state.tr("tasks.sortDone"),
-                        fontSize = 11.5.sp,
-                        color = p.textFaint,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
+        ) { page ->
+            val pageIsTodo = page == 0
+            val pageItems = if (pageIsTodo) state.todoMemos else state.doneMemos
 
-                if (itemsList.isEmpty()) {
-                    item(key = "empty") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 44.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (isTodo) state.tr("tasks.emptyTodo") else state.tr("tasks.emptyDone"),
-                                fontSize = 13.sp,
-                                color = p.textFaint,
-                            )
-                        }
-                    }
-                } else {
-                    // Sunbeam borderless compact list inside a single warm surface card
-                    item(key = "compactCard") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(p.card)
-                                .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp)),
-                        ) {
-                            itemsList.forEachIndexed { idx, memo ->
-                                CompactTaskRow(
-                                    memo = memo,
-                                    isTodoMode = isTodo,
-                                    onToggleStatus = {
-                                        state.toggleTodoOrDone(memo, if (isTodo) "done" else "todo")
-                                    },
-                                    onOpenEdit = { state.openEditEditor(memo) },
+            PullToRefreshBox(
+                isRefreshing = state.tasksRefreshing,
+                onRefresh = { state.scope.launch { state.loadTasks() } },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (pageItems.isEmpty()) {
+                        item(key = "empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (pageIsTodo) state.tr("tasks.emptyTodo") else state.tr("tasks.emptyDone"),
+                                    fontSize = 13.sp,
+                                    color = p.textFaint,
                                 )
-                                if (idx < itemsList.lastIndex) {
-                                    HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
+                            }
+                        }
+                    } else {
+                        item(key = "compactCard") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(p.card)
+                                    .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp)),
+                            ) {
+                                pageItems.forEachIndexed { idx, memo ->
+                                    CompactTaskRow(
+                                        memo = memo,
+                                        isTodoMode = pageIsTodo,
+                                        onToggleStatus = {
+                                            state.toggleTodoOrDone(memo, if (pageIsTodo) "done" else "todo")
+                                        },
+                                        onOpenEdit = { state.openEditEditor(memo) },
+                                    )
+                                    if (idx < pageItems.lastIndex) {
+                                        HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
+                                    }
                                 }
                             }
                         }

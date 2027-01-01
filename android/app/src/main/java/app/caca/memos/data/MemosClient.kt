@@ -39,6 +39,12 @@ class MemosClient {
     @Volatile
     private var usingPat: Boolean = false
 
+    @Volatile
+    private var savedUsername: String = ""
+
+    @Volatile
+    private var savedPassword: String = ""
+
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
 
     private val cookieJar = object : CookieJar {
@@ -152,7 +158,9 @@ class MemosClient {
         http.newCall(reqBuilder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (resp.code == 401 && allowRefresh && !usingPat) {
-                if (runCatching { refreshTokenSync() }.isSuccess) {
+                val refreshed = runCatching { refreshTokenSync() }.isSuccess ||
+                    (savedUsername.isNotBlank() && savedPassword.isNotEmpty() && runCatching { signInPasswordSync(savedUsername, savedPassword) }.isSuccess)
+                if (refreshed) {
                     return doJson(method, endpoint, body, allowRefresh = false)
                 }
             }
@@ -172,6 +180,19 @@ class MemosClient {
         if (newTok.isNotEmpty()) {
             token = newTok
         }
+    }
+
+    private fun signInPasswordSync(username: String, password: String): User {
+        val payload = JSONObject().put(
+            "passwordCredentials",
+            JSONObject().put("username", username.trim()).put("password", password),
+        )
+        val signResp = doJson("POST", "/api/auth/signin", payload, allowRefresh = false)
+        val jwt = signResp.optString("accessToken", "")
+        if (jwt.isNotEmpty()) {
+            token = jwt
+        }
+        return parseUser(signResp.optJSONObject("user"))
     }
 
     suspend fun login(
@@ -199,21 +220,17 @@ class MemosClient {
 
         var signedUser: User? = null
         if (cleanUser.isNotEmpty() && password.isNotEmpty()) {
-            val payload = JSONObject().put(
-                "passwordCredentials",
-                JSONObject().put("username", cleanUser).put("password", password),
-            )
-            val signResp = doJson("POST", "/api/auth/signin", payload, allowRefresh = false)
-            val jwt = signResp.optString("accessToken", "")
-            val u = parseUser(signResp.optJSONObject("user"))
-            if (jwt.isNotEmpty()) {
-                setCredentials(norm, jwt, false)
-            }
+            val u = signInPasswordSync(cleanUser, password)
+            savedUsername = cleanUser
+            savedPassword = password
+            usingPat = false
             signedUser = u
         }
 
         if (cleanPat.isNotEmpty()) {
             setCredentials(norm, cleanPat, true)
+            savedUsername = cleanUser
+            savedPassword = password
             val meResp = doJson("GET", "/api/auth/me", allowRefresh = false)
             val u = parseUser(meResp.optJSONObject("user"))
             if (signedUser != null && signedUser.username.isNotBlank() && u.username.isNotBlank() && signedUser.username != u.username) {
@@ -231,6 +248,8 @@ class MemosClient {
         cookieStore.clear()
         token = ""
         usingPat = false
+        savedUsername = ""
+        savedPassword = ""
         imageCache.evictAll()
     }
 

@@ -7,6 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,13 +21,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -258,7 +267,7 @@ private fun SunbeamGroupedField(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(state: CacaAppState) {
     val p = LocalSunbeam.current
@@ -600,15 +609,15 @@ fun EditorScreen(state: CacaAppState) {
             }
         }
 
-        // Dedicated Compact Tag Bar docked at the bottom (rides smoothly above keyboard when IME opens!)
-        HorizontalDivider(color = p.borderSoft, thickness = 0.7.dp)
+        // Seamless borderless Tag Area resting quietly at the bottom of the paper surface
+        // (no divider bar; glides smoothly up right above the toolbar when the keyboard opens!)
+        val isImeVisible = WindowInsets.isImeVisible
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
                 .background(p.background)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 16.dp, vertical = if (isImeVisible) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -642,41 +651,47 @@ fun EditorScreen(state: CacaAppState) {
                 modifier = Modifier
                     .height(26.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .border(1.dp, p.border, RoundedCornerShape(999.dp))
+                    .background(p.flat)
                     .clickable { showAddTagDialog = true }
-                    .padding(horizontal = 9.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("+ ${state.tr("editor.addTag")}", fontSize = 11.5.sp, color = p.textFaint)
+                Text("+ ${state.tr("editor.addTag")}", fontSize = 11.5.sp, color = p.textMuted)
             }
         }
 
-        // Keyboard-Docked Sunbeam Formatting Toolbar (No redundant '#' button; multi-level cycling H1..H5!)
-        if (!previewMode) {
-            HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .background(p.card)
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                EditorToolbarTextBtn(
-                    text = if (headingLevel > 0) "H$headingLevel" else "H",
-                    bold = true,
-                    active = headingLevel > 0,
-                ) { fieldValue = MarkdownEditorOps.cycleHeadingLevel(fieldValue) }
-                EditorToolbarTextBtn("B", bold = true) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "**") }
-                EditorToolbarTextBtn("I", italic = true) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "*") }
-                EditorToolbarIconBtn(CacaIcons.ListTodo) { fieldValue = MarkdownEditorOps.prefixCurrentLine(fieldValue, "- [ ] ") }
-                EditorToolbarIconBtn(CacaIcons.Code) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "`") }
-                EditorToolbarTextBtn("∑") { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "$", "$") }
-                EditorToolbarIconBtn(CacaIcons.Image) {
-                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        // Formatting Toolbar appears ONLY when keyboard (IME) is open!
+        AnimatedVisibility(
+            visible = !previewMode && isImeVisible,
+            enter = slideInVertically(tween(150)) { it } + fadeIn(tween(140)),
+            exit = slideOutVertically(tween(120)) { it } + fadeOut(tween(110)),
+        ) {
+            Column {
+                HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .background(p.card)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    EditorToolbarTextBtn(
+                        text = if (headingLevel > 0) "H$headingLevel" else "H",
+                        bold = true,
+                        active = headingLevel > 0,
+                    ) { fieldValue = MarkdownEditorOps.cycleHeadingLevel(fieldValue) }
+                    EditorToolbarTextBtn("B", bold = true) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "**") }
+                    EditorToolbarTextBtn("I", italic = true) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "*") }
+                    EditorToolbarIconBtn(CacaIcons.ListTodo) { fieldValue = MarkdownEditorOps.prefixCurrentLine(fieldValue, "- [ ] ") }
+                    EditorToolbarIconBtn(CacaIcons.Code) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "`") }
+                    EditorToolbarTextBtn("∑") { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "$", "$") }
+                    EditorToolbarIconBtn(CacaIcons.Image) {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                    EditorToolbarIconBtn(CacaIcons.Pin, active = pinned) { pinned = !pinned }
                 }
-                EditorToolbarIconBtn(CacaIcons.Pin, active = pinned) { pinned = !pinned }
             }
         }
     }
@@ -876,8 +891,8 @@ fun SettingsScreen(state: CacaAppState) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
             // Account Card
             Row(
@@ -886,17 +901,17 @@ fun SettingsScreen(state: CacaAppState) {
                     .clip(RoundedCornerShape(16.dp))
                     .background(p.card)
                     .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
                     painter = painterResource(id = R.mipmap.ic_launcher),
                     contentDescription = "Caca",
-                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)),
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(state.currentUser.displayLabel(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                    Text(state.currentUser.displayLabel(), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = p.text)
                     Text(
                         text = state.serverUrlInput.removePrefix("https://").removePrefix("http://"),
                         fontSize = 11.5.sp,
@@ -925,8 +940,8 @@ fun SettingsScreen(state: CacaAppState) {
                     .background(p.card)
                     .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp)),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(state.tr("settings.theme"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text)
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(state.tr("settings.theme"), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = p.text)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -947,7 +962,7 @@ fun SettingsScreen(state: CacaAppState) {
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (active) p.thumb else Color.Transparent)
                                     .clickable { state.updateThemeMode(id) }
-                                    .padding(vertical = 7.dp),
+                                    .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(label, fontSize = 12.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) p.text else p.textMuted)
@@ -961,17 +976,17 @@ fun SettingsScreen(state: CacaAppState) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(state.tr("settings.accent"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text)
+                    Text(state.tr("settings.accent"), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = p.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (spec in SunbeamAccents) {
                             val selected = state.accentId == spec.id
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
                                     .border(
                                         width = if (selected) 2.dp else 0.dp,
@@ -989,8 +1004,8 @@ fun SettingsScreen(state: CacaAppState) {
 
                 HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
 
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(state.tr("settings.language"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text)
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(state.tr("settings.language"), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = p.text)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1007,7 +1022,7 @@ fun SettingsScreen(state: CacaAppState) {
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (active) p.thumb else Color.Transparent)
                                     .clickable { state.updateLanguage(id) }
-                                    .padding(vertical = 7.dp),
+                                    .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(label, fontSize = 12.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) p.text else p.textMuted)
@@ -1017,88 +1032,92 @@ fun SettingsScreen(state: CacaAppState) {
                 }
             }
 
-            // About & Update
+            // Compact About & Update Card (fits cleanly on one screen with unclipped bottom corners!)
             Text(state.tr("settings.about"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.textFaint, modifier = Modifier.padding(start = 4.dp))
+            val upd = state.updateResult
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(p.card)
                     .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp))
-                    .padding(18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Image(
-                    painter = painterResource(id = R.mipmap.ic_launcher),
-                    contentDescription = "Caca",
-                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)),
-                )
-                Text("Caca Android", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = p.textFaint,
-                )
-
-                val upd = state.updateResult
-                if (upd.hasUpdate) {
-                    Text(
-                        text = state.tr("settings.foundUpdate", upd.latestVersion),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = p.accentInk,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Image(
+                        painter = painterResource(id = R.mipmap.ic_launcher),
+                        contentDescription = "Caca",
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)),
                     )
-                    Button(
-                        enabled = !state.updateInstalling,
-                        onClick = { state.installAndroidUpdate() },
-                        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentFg),
-                        shape = RoundedCornerShape(999.dp),
-                    ) {
-                        if (state.updateInstalling) {
-                            CircularProgressIndicator(
-                                color = p.accentFg,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = state.tr("settings.updating"),
-                                fontSize = 13.sp,
-                            )
-                            if (state.updateProgress.isNotEmpty()) {
-                                Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Caca Android", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                        val statusSub = when {
+                            upd.hasUpdate -> state.tr("settings.foundUpdate", upd.latestVersion)
+                            upd.checked && upd.isLatest && upd.error.isEmpty() -> "v${BuildConfig.VERSION_NAME} · ${state.tr("settings.latest")}"
+                            else -> "v${BuildConfig.VERSION_NAME}"
+                        }
+                        Text(
+                            text = statusSub,
+                            fontSize = 11.5.sp,
+                            fontFamily = if (!upd.hasUpdate && !(upd.checked && upd.isLatest)) FontFamily.Monospace else FontFamily.Default,
+                            color = if (upd.hasUpdate) p.accentInk else p.textFaint,
+                        )
+                    }
+                    if (upd.hasUpdate) {
+                        Box(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(p.accent)
+                                .clickable(enabled = !state.updateInstalling) { state.installAndroidUpdate() }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (state.updateInstalling) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    CircularProgressIndicator(color = p.accentFg, strokeWidth = 1.8.dp, modifier = Modifier.size(12.dp))
+                                    Text(
+                                        text = state.updateProgress.ifEmpty { state.tr("settings.updating") },
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = p.accentFg,
+                                    )
+                                }
+                            } else {
                                 Text(
-                                    text = state.updateProgress,
-                                    fontSize = 12.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.width(38.dp),
+                                    text = if (upd.downloadUrl.isNotBlank()) state.tr("settings.updateNow") else state.tr("settings.viewRelease"),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.accentFg,
                                 )
                             }
-                        } else {
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(p.flat)
+                                .clickable(enabled = !state.updateChecking) { state.checkUpdatesManual() }
+                                .padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
-                                text = if (upd.downloadUrl.isNotBlank()) state.tr("settings.updateNow") else state.tr("settings.viewRelease"),
-                                fontSize = 13.sp,
+                                text = if (state.updateChecking) state.tr("settings.checking") else state.tr("settings.checkUpdate"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = p.accentInk,
                             )
                         }
                     }
-                } else {
-                    TextButton(
-                        enabled = !state.updateChecking,
-                        onClick = { state.checkUpdatesManual() },
-                    ) {
-                        Text(
-                            text = if (state.updateChecking) state.tr("settings.checking") else state.tr("settings.checkUpdate"),
-                            color = p.accentInk,
-                            fontSize = 13.sp,
-                        )
-                    }
-                    if (upd.checked && upd.isLatest && upd.error.isEmpty()) {
-                        Text(state.tr("settings.latest"), fontSize = 11.5.sp, color = p.textFaint)
-                    } else if (upd.error.isNotEmpty()) {
-                        Text(upd.error, fontSize = 11.5.sp, color = p.danger)
-                    }
+                }
+                if (upd.error.isNotEmpty()) {
+                    Text(upd.error, fontSize = 11.5.sp, color = p.danger)
                 }
             }
         }
