@@ -3,6 +3,7 @@ package app.caca.memos.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,10 +15,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,14 +65,15 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.caca.memos.BuildConfig
 import app.caca.memos.R
 import app.caca.memos.data.Attachment
-import app.caca.memos.data.appendTagToContent
-import app.caca.memos.data.extractInlineTags
-import app.caca.memos.data.toggleStatusTagContent
+import app.caca.memos.data.composeContentWithTags
+import app.caca.memos.data.sanitizeTag
+import app.caca.memos.data.stripTagLinesForEditor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +84,9 @@ import java.time.ZoneOffset
 @Composable
 fun LoginScreen(state: CacaAppState) {
     val p = LocalSunbeam.current
+    var showToken by remember { mutableStateOf(false) }
+    var showPassword by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -91,7 +95,7 @@ fun LoginScreen(state: CacaAppState) {
             .navigationBarsPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 24.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -99,124 +103,262 @@ fun LoginScreen(state: CacaAppState) {
             painter = painterResource(id = R.mipmap.ic_launcher),
             contentDescription = "Caca",
             modifier = Modifier
-                .size(68.dp)
-                .clip(RoundedCornerShape(18.dp)),
+                .size(72.dp)
+                .clip(RoundedCornerShape(19.dp)),
         )
-        Spacer(Modifier.height(12.dp))
-        Text("Caca", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = p.text)
+        Spacer(Modifier.height(14.dp))
+        Text("Caca", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
         Spacer(Modifier.height(4.dp))
         Text(state.tr("login.subtitle"), fontSize = 13.sp, color = p.textMuted)
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
 
+        // Calm Sunbeam borderless grouped form (vertical full-width rows, zero heavy box borders)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(p.card)
-                .border(1.dp, p.borderSoft, RoundedCornerShape(18.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .border(1.dp, p.borderSoft, RoundedCornerShape(20.dp)),
         ) {
-            OutlinedTextField(
+            SunbeamGroupedField(
+                label = state.tr("login.url"),
                 value = state.serverUrlInput,
                 onValueChange = { state.serverUrlInput = it },
-                label = { Text(state.tr("login.url")) },
-                placeholder = { Text(state.tr("login.urlHint"), fontSize = 12.5.sp) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                placeholder = state.tr("login.urlHint"),
             )
-            OutlinedTextField(
+            HorizontalDivider(color = p.borderSoft, thickness = 0.7.dp, modifier = Modifier.padding(horizontal = 16.dp))
+            SunbeamGroupedField(
+                label = state.tr("login.token"),
                 value = state.tokenInput,
                 onValueChange = { state.tokenInput = it },
-                label = { Text(state.tr("login.token")) },
-                placeholder = { Text("memos_pat_...") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                placeholder = "memos_pat_...",
+                isSecret = true,
+                revealed = showToken,
+                onToggleReveal = { showToken = !showToken },
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedTextField(
-                    value = state.usernameInput,
-                    onValueChange = { state.usernameInput = it },
-                    label = { Text(state.tr("login.username"), fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = state.passwordInput,
-                    onValueChange = { state.passwordInput = it },
-                    label = { Text(state.tr("login.password"), fontSize = 12.sp) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            HorizontalDivider(color = p.borderSoft, thickness = 0.7.dp, modifier = Modifier.padding(horizontal = 16.dp))
+            SunbeamGroupedField(
+                label = state.tr("login.username"),
+                value = state.usernameInput,
+                onValueChange = { state.usernameInput = it },
+                placeholder = "username",
+            )
+            HorizontalDivider(color = p.borderSoft, thickness = 0.7.dp, modifier = Modifier.padding(horizontal = 16.dp))
+            SunbeamGroupedField(
+                label = state.tr("login.password"),
+                value = state.passwordInput,
+                onValueChange = { state.passwordInput = it },
+                placeholder = "••••••••",
+                isSecret = true,
+                revealed = showPassword,
+                onToggleReveal = { showPassword = !showPassword },
+            )
+        }
 
-            if (state.loginError.isNotEmpty()) {
-                Text(state.loginError, fontSize = 12.sp, color = p.danger)
-            }
-
-            Button(
-                onClick = { state.submitLogin() },
-                enabled = !state.loginBusy,
-                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentFg),
-                shape = RoundedCornerShape(12.dp),
+        if (state.loginError.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = state.loginError,
+                fontSize = 12.5.sp,
+                color = p.danger,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
-            ) {
-                if (state.loginBusy) {
-                    CircularProgressIndicator(
-                        color = p.accentFg,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    text = if (state.loginBusy) state.tr("login.loggingIn") else state.tr("login.submit"),
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    .padding(horizontal = 6.dp),
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Button(
+            onClick = { state.submitLogin() },
+            enabled = !state.loginBusy,
+            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentFg),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        ) {
+            if (state.loginBusy) {
+                CircularProgressIndicator(
+                    color = p.accentFg,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp),
                 )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = if (state.loginBusy) state.tr("login.loggingIn") else state.tr("login.submit"),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SunbeamGroupedField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    isSecret: Boolean = false,
+    revealed: Boolean = false,
+    onToggleReveal: (() -> Unit)? = null,
+) {
+    val p = LocalSunbeam.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = p.textFaint,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        fontSize = 14.5.sp,
+                        color = p.textFaint.copy(alpha = 0.6f),
+                        maxLines = 1,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    visualTransformation = if (isSecret && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
+                    textStyle = TextStyle(
+                        color = p.text,
+                        fontSize = 15.sp,
+                    ),
+                    cursorBrush = SolidColor(p.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (isSecret && onToggleReveal != null) {
+                IconButton(onClick = onToggleReveal, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = if (revealed) CacaIcons.EyeOff else CacaIcons.Eye,
+                        contentDescription = null,
+                        tint = p.textFaint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(state: CacaAppState) {
     val p = LocalSunbeam.current
     val ctx = LocalContext.current
     val editing = state.editingMemo
 
-    var fieldValue by remember(editing?.name) {
-        mutableStateOf(TextFieldValue(editing?.content ?: ""))
+    // Separate tags from body text cleanly; restore draft when creating a new memo!
+    val initBundle = remember(editing?.name) {
+        if (editing != null) {
+            val (cleanBody, inlineTags) = stripTagLinesForEditor(editing.content)
+            val mergedTags = (editing.tags + inlineTags).map { sanitizeTag(it) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+            Triple(cleanBody, mergedTags, editing.pinned)
+        } else {
+            state.store.loadDraft()
+        }
     }
-    var selectedDate by remember(editing?.name, state.editorInitialDate) {
-        mutableStateOf(state.editorInitialDate)
-    }
-    var pinned by remember(editing?.name) {
-        mutableStateOf(editing?.pinned ?: false)
-    }
+
+    val initialBody = initBundle.first
+    val initialTags = initBundle.second
+    val initialPinned = initBundle.third
+    val initialDate = state.editorInitialDate
+    val initialAttNames = remember(editing?.name) { editing?.attachments?.map { it.name }.orEmpty() }
+
+    var fieldValue by remember(editing?.name) { mutableStateOf(TextFieldValue(initialBody)) }
+    val editorTags = remember(editing?.name) { mutableStateListOf<String>().apply { addAll(initialTags) } }
+    var selectedDate by remember(editing?.name, state.editorInitialDate) { mutableStateOf(initialDate) }
+    var pinned by remember(editing?.name) { mutableStateOf(initialPinned) }
     val attachments = remember(editing?.name) {
         mutableStateListOf<Attachment>().apply {
             if (editing != null) addAll(editing.attachments)
         }
     }
+
     var previewMode by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
+    var showExitConfirm by remember { mutableStateOf(false) }
 
-    val hasTodo = extractInlineTags(fieldValue.text).any { it.equals("todo", ignoreCase = true) }
-    val hasDone = extractInlineTags(fieldValue.text).any { it.equals("done", ignoreCase = true) }
-    val currentTags = remember(fieldValue.text) { extractInlineTags(fieldValue.text) }
+    val hasTodo = editorTags.any { it.equals("todo", ignoreCase = true) }
+    val hasDone = editorTags.any { it.equals("done", ignoreCase = true) }
+    val headingLevel = MarkdownEditorOps.currentHeadingLevel(fieldValue)
     val visualTransform = remember(p) { MarkdownVisualTransformation(p) }
+
+    val canSubmit = fieldValue.text.isNotBlank() || editorTags.isNotEmpty() || attachments.isNotEmpty()
+
+    val hasUnsavedChanges = if (editing != null) {
+        fieldValue.text != initialBody ||
+            editorTags.toList() != initialTags ||
+            selectedDate != initialDate ||
+            pinned != initialPinned ||
+            attachments.map { it.name } != initialAttNames
+    } else {
+        val hasAnyContent = fieldValue.text.isNotBlank() || editorTags.isNotEmpty() || attachments.isNotEmpty()
+        hasAnyContent && (
+            fieldValue.text != initialBody ||
+                editorTags.toList() != initialTags ||
+                pinned != initialPinned ||
+                attachments.isNotEmpty()
+            )
+    }
+
+    fun requestCloseEditor() {
+        if (hasUnsavedChanges) {
+            showExitConfirm = true
+        } else {
+            state.editorOpen = false
+        }
+    }
+
+    fun doPublishOrSave() {
+        if (saving || !canSubmit) return
+        saving = true
+        val fullContent = composeContentWithTags(fieldValue.text, editorTags.toList())
+        state.scope.launch {
+            val res = state.saveMemoFromEditor(
+                content = fullContent,
+                date = selectedDate,
+                pinned = pinned,
+                attachments = attachments.toList(),
+            )
+            saving = false
+            res.onFailure { state.showToast(it.message ?: "保存失败") }
+        }
+    }
+
+    fun toggleStatusTag(target: String, opposite: String) {
+        val existed = editorTags.any { it.equals(target, ignoreCase = true) }
+        editorTags.removeAll { it.equals(target, ignoreCase = true) || it.equals(opposite, ignoreCase = true) }
+        if (!existed) {
+            editorTags.add(0, target)
+        }
+    }
+
+    // Intercept Android system back gesture cleanly
+    BackHandler(enabled = !showDatePicker && !showAddTagDialog && !showExitConfirm) {
+        requestCloseEditor()
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -266,7 +408,7 @@ fun EditorScreen(state: CacaAppState) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = { state.editorOpen = false }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { requestCloseEditor() }, modifier = Modifier.size(36.dp)) {
                     Icon(CacaIcons.ArrowBack, contentDescription = null, tint = p.text, modifier = Modifier.size(20.dp))
                 }
                 Row(
@@ -290,16 +432,13 @@ fun EditorScreen(state: CacaAppState) {
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                // Quick #todo toggle
+                // Quick #todo toggle (updates dedicated tag bar directly, keeps text clean!)
                 Box(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (hasTodo) p.todoBg else Color.Transparent)
-                        .clickable {
-                            val next = toggleStatusTagContent(fieldValue.text, "todo", "done")
-                            fieldValue = TextFieldValue(next, androidx.compose.ui.text.TextRange(next.length))
-                        },
+                        .clickable { toggleStatusTag("todo", "done") },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(CacaIcons.TodoCircle, contentDescription = null, tint = if (hasTodo) p.todo else p.textMuted, modifier = Modifier.size(16.dp))
@@ -311,10 +450,7 @@ fun EditorScreen(state: CacaAppState) {
                         .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (hasDone) p.doneBg else Color.Transparent)
-                        .clickable {
-                            val next = toggleStatusTagContent(fieldValue.text, "done", "todo")
-                            fieldValue = TextFieldValue(next, androidx.compose.ui.text.TextRange(next.length))
-                        },
+                        .clickable { toggleStatusTag("done", "todo") },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(CacaIcons.CheckCircle, contentDescription = null, tint = if (hasDone) p.done else p.textMuted, modifier = Modifier.size(16.dp))
@@ -342,20 +478,8 @@ fun EditorScreen(state: CacaAppState) {
                     modifier = Modifier
                         .height(32.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (fieldValue.text.isNotBlank() || attachments.isNotEmpty()) p.accent else p.flat)
-                        .clickable(enabled = !saving && (fieldValue.text.isNotBlank() || attachments.isNotEmpty())) {
-                            saving = true
-                            state.scope.launch {
-                                val res = state.saveMemoFromEditor(
-                                    content = fieldValue.text,
-                                    date = selectedDate,
-                                    pinned = pinned,
-                                    attachments = attachments.toList(),
-                                )
-                                saving = false
-                                res.onFailure { state.showToast(it.message ?: "保存失败") }
-                            }
-                        }
+                        .background(if (canSubmit) p.accent else p.flat)
+                        .clickable(enabled = !saving && canSubmit) { doPublishOrSave() }
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -368,7 +492,7 @@ fun EditorScreen(state: CacaAppState) {
                         text = label,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (fieldValue.text.isNotBlank() || attachments.isNotEmpty()) p.accentFg else p.textFaint,
+                        color = if (canSubmit) p.accentFg else p.textFaint,
                     )
                 }
             }
@@ -376,7 +500,7 @@ fun EditorScreen(state: CacaAppState) {
 
         HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
 
-        // Editor Canvas or Live Rendered Preview
+        // Full-Height Writing Area (pure content without tag clutter!)
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -397,7 +521,11 @@ fun EditorScreen(state: CacaAppState) {
                     onOpenImage = { url, title -> state.lightboxImage = url to title },
                 )
             } else {
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                ) {
                     if (fieldValue.text.isEmpty()) {
                         Text(
                             text = state.tr("editor.placeholder"),
@@ -418,7 +546,7 @@ fun EditorScreen(state: CacaAppState) {
                         cursorBrush = SolidColor(p.accent),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(260.dp),
+                            .defaultMinSize(minHeight = 320.dp),
                     )
                 }
 
@@ -469,53 +597,77 @@ fun EditorScreen(state: CacaAppState) {
                         }
                     }
                 }
-
-                // Interactive Tag Chips + Quick Add
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (tag in currentTags) {
-                        val (bg, fg) = when (tag.lowercase()) {
-                            "todo" -> p.todoBg to p.todo
-                            "done" -> p.doneBg to p.done
-                            else -> p.flat to p.textMuted
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(bg)
-                                .padding(horizontal = 9.dp, vertical = 3.dp),
-                        ) {
-                            Text("#$tag", fontSize = 11.5.sp, color = fg, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .border(1.dp, p.border, RoundedCornerShape(999.dp))
-                            .clickable { showAddTagDialog = true }
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                    ) {
-                        Text("+ ${state.tr("editor.addTag")}", fontSize = 11.5.sp, color = p.textFaint)
-                    }
-                }
             }
         }
 
-        // Keyboard-Docked Sunbeam Formatting Toolbar
+        // Dedicated Compact Tag Bar docked at the bottom (rides smoothly above keyboard when IME opens!)
+        HorizontalDivider(color = p.borderSoft, thickness = 0.7.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(p.background)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (tag in editorTags) {
+                val (bg, fg) = when (tag.lowercase()) {
+                    "todo" -> p.todoBg to p.todo
+                    "done" -> p.doneBg to p.done
+                    else -> p.flat to p.textMuted
+                }
+                Row(
+                    modifier = Modifier
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(bg)
+                        .padding(start = 9.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("#$tag", fontSize = 11.5.sp, color = fg, fontWeight = FontWeight.Medium)
+                    Icon(
+                        imageVector = CacaIcons.Close,
+                        contentDescription = null,
+                        tint = fg.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clickable { editorTags.remove(tag) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .border(1.dp, p.border, RoundedCornerShape(999.dp))
+                    .clickable { showAddTagDialog = true }
+                    .padding(horizontal = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("+ ${state.tr("editor.addTag")}", fontSize = 11.5.sp, color = p.textFaint)
+            }
+        }
+
+        // Keyboard-Docked Sunbeam Formatting Toolbar (No redundant '#' button; multi-level cycling H1..H5!)
         if (!previewMode) {
-            HorizontalDivider(color = p.border, thickness = 0.8.dp)
+            HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(46.dp)
                     .background(p.card)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                EditorToolbarTextBtn("H") { fieldValue = MarkdownEditorOps.prefixCurrentLine(fieldValue, "## ") }
+                EditorToolbarTextBtn(
+                    text = if (headingLevel > 0) "H$headingLevel" else "H",
+                    bold = true,
+                    active = headingLevel > 0,
+                ) { fieldValue = MarkdownEditorOps.cycleHeadingLevel(fieldValue) }
                 EditorToolbarTextBtn("B", bold = true) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "**") }
                 EditorToolbarTextBtn("I", italic = true) { fieldValue = MarkdownEditorOps.wrapSelection(fieldValue, "*") }
                 EditorToolbarIconBtn(CacaIcons.ListTodo) { fieldValue = MarkdownEditorOps.prefixCurrentLine(fieldValue, "- [ ] ") }
@@ -524,10 +676,71 @@ fun EditorScreen(state: CacaAppState) {
                 EditorToolbarIconBtn(CacaIcons.Image) {
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
-                EditorToolbarIconBtn(CacaIcons.Hash) { showAddTagDialog = true }
                 EditorToolbarIconBtn(CacaIcons.Pin, active = pinned) { pinned = !pinned }
             }
         }
+    }
+
+    // Unsaved changes / Save Draft dialog on exiting Editor
+    if (showExitConfirm) {
+        val isExisting = editing != null
+        AlertDialog(
+            onDismissRequest = { showExitConfirm = false },
+            containerColor = p.card,
+            title = {
+                Text(
+                    text = if (isExisting) state.tr("editor.unsavedTitle") else state.tr("editor.draftTitle"),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.text,
+                )
+            },
+            text = {
+                Text(
+                    text = if (isExisting) state.tr("editor.unsavedMsg") else state.tr("editor.draftMsg"),
+                    fontSize = 13.5.sp,
+                    color = p.textMuted,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitConfirm = false
+                        if (isExisting) {
+                            doPublishOrSave()
+                        } else {
+                            state.store.saveDraft(fieldValue.text, editorTags.toList(), pinned)
+                            state.showToast(state.tr("editor.draftSaved"))
+                            state.editorOpen = false
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isExisting) state.tr("editor.unsavedSave") else state.tr("editor.draftSave"),
+                        color = p.accentInk,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            showExitConfirm = false
+                            if (!isExisting) {
+                                state.store.clearDraft()
+                            }
+                            state.editorOpen = false
+                        },
+                    ) {
+                        Text(state.tr("editor.discard"), color = p.danger)
+                    }
+                    TextButton(onClick = { showExitConfirm = false }) {
+                        Text(state.tr("common.cancel"), color = p.textMuted)
+                    }
+                }
+            },
+        )
     }
 
     if (showDatePicker) {
@@ -570,8 +783,10 @@ fun EditorScreen(state: CacaAppState) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val next = appendTagToContent(fieldValue.text, newTagInput)
-                        fieldValue = TextFieldValue(next, androidx.compose.ui.text.TextRange(next.length))
+                        val clean = sanitizeTag(newTagInput)
+                        if (clean.isNotEmpty() && editorTags.none { it.equals(clean, ignoreCase = true) }) {
+                            editorTags.add(clean)
+                        }
                         newTagInput = ""
                         showAddTagDialog = false
                     },
@@ -589,22 +804,25 @@ private fun EditorToolbarTextBtn(
     text: String,
     bold: Boolean = false,
     italic: Boolean = false,
+    active: Boolean = false,
     onClick: () -> Unit,
 ) {
     val p = LocalSunbeam.current
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .height(34.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .background(if (active) p.accentSoft else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
             fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
             fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            color = p.textMuted,
+            color = if (active) p.accentInk else p.textMuted,
         )
     }
 }
@@ -707,7 +925,6 @@ fun SettingsScreen(state: CacaAppState) {
                     .background(p.card)
                     .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp)),
             ) {
-                // Theme Mode
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(state.tr("settings.theme"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text)
                     Row(
@@ -741,7 +958,6 @@ fun SettingsScreen(state: CacaAppState) {
 
                 HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
 
-                // 5 Curated Sunbeam Accents
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -773,7 +989,6 @@ fun SettingsScreen(state: CacaAppState) {
 
                 HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
 
-                // Language
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(state.tr("settings.language"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text)
                     Row(

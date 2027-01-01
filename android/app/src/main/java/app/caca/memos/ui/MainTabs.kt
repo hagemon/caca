@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -78,7 +79,7 @@ import kotlinx.coroutines.launch
 fun TimelineTab(state: CacaAppState) {
     val p = LocalSunbeam.current
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         // Header
         Row(
             modifier = Modifier
@@ -249,7 +250,7 @@ fun TasksTab(state: CacaAppState) {
     val isTodo = state.tasksTabMode == "todo"
     val itemsList = if (isTodo) state.todoMemos else state.doneMemos
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         // Clean Top Bar — NO AI button (reserved for future Android home widget!)
         Row(
             modifier = Modifier
@@ -432,7 +433,6 @@ private fun CompactTaskRow(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isTodoMode) p.text else p.textMuted,
-                    textDecoration = if (isTodoMode) TextDecoration.None else TextDecoration.LineThrough,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -468,7 +468,7 @@ fun OrganizeTab(state: CacaAppState) {
     var newViewTitle by remember { mutableStateOf("") }
     var newViewFilter by remember { mutableStateOf("") }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

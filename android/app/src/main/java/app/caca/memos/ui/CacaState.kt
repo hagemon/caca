@@ -288,14 +288,19 @@ class CacaAppState(private val appContext: Context) {
         calRefreshing = true
         try {
             val zone = ZoneId.systemDefault()
-            val startEpoch = ym.atDay(1).atStartOfDay(zone).toEpochSecond()
-            val endEpoch = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toEpochSecond()
-            val filter = "created_ts >= $startEpoch && created_ts < $endEpoch"
+            val startIso = ym.atDay(1).atStartOfDay(zone).toInstant().toString()
+            val endIso = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toString()
+            val filter = """parent == null && created_ts >= timestamp("$startIso") && created_ts < timestamp("$endIso")"""
             val collected = mutableListOf<Memo>()
             var pageTok = ""
             var guard = 0
             while (guard < 6) {
-                val (batch, next) = client.listMemos(pageSize = 100, pageToken = pageTok, filter = filter)
+                val (batch, next) = client.listMemos(
+                    pageSize = 100,
+                    pageToken = pageTok,
+                    filter = filter,
+                    orderBy = "pinned desc, create_time desc",
+                )
                 collected.addAll(batch)
                 if (next.isBlank() || batch.isEmpty()) break
                 pageTok = next
@@ -340,11 +345,11 @@ class CacaAppState(private val appContext: Context) {
             timelineLoadingMore = true
         }
         try {
-            val filters = mutableListOf<String>()
+            val filters = mutableListOf("parent == null")
             timelineFilterView?.filter?.trim()?.takeIf { it.isNotEmpty() }?.let { filters.add("($it)") }
             timelineFilterTag?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                val esc = it.replace("'", "\\'")
-                filters.add("tag in ['$esc']")
+                val esc = it.replace("\"", "\\\"")
+                filters.add(""""$esc" in tags""")
             }
             timelineSearch.trim().takeIf { it.isNotEmpty() }?.let {
                 val esc = it.replace("\"", "\\\"")
@@ -355,6 +360,7 @@ class CacaAppState(private val appContext: Context) {
                 pageSize = 30,
                 pageToken = if (reset) "" else timelineNextToken,
                 filter = combined,
+                orderBy = "pinned desc, create_time desc",
             )
             timelineMemos = if (reset) batch else (timelineMemos + batch).distinctBy { it.name }
             timelineNextToken = next
@@ -370,8 +376,8 @@ class CacaAppState(private val appContext: Context) {
         if (!loggedIn) return
         tasksRefreshing = true
         try {
-            val (todos, _) = client.listMemos(pageSize = 100, filter = "tag in ['todo']")
-            val (dones, _) = client.listMemos(pageSize = 100, filter = "tag in ['done']")
+            val (todos, _) = client.listMemos(pageSize = 100, filter = """parent == null && "todo" in tags""")
+            val (dones, _) = client.listMemos(pageSize = 100, filter = """parent == null && "done" in tags""")
             // Desktop parity: #todo earliest -> latest, #done latest -> earliest
             todoMemos = todos.sortedBy { it.effectiveTime }
             doneMemos = dones.sortedByDescending { it.effectiveTime }
@@ -422,6 +428,9 @@ class CacaAppState(private val appContext: Context) {
                 client.setMemoAttachments(editing.name, attachments)
             }
             updated
+        }
+        if (editing == null) {
+            store.clearDraft()
         }
         editorOpen = false
         editingMemo = null
@@ -507,6 +516,10 @@ class CacaAppState(private val appContext: Context) {
     // ===== 1-hour Throttled Auto-Update Check (Desktop Parity) =====
     private fun hydrateUpdateCache(cache: UpdateCache): UpdateResult {
         if (cache.latestVersion.isBlank()) return UpdateResult()
+        // Ignore stale desktop-only cached release if user upgrades from v0.1.0 probe
+        if (cache.releaseUrl.isNotBlank() && !cache.releaseUrl.contains("android", ignoreCase = true) && cache.latestVersion == "0.1.7") {
+            return UpdateResult()
+        }
         val cmp = compareSemver(cache.latestVersion, BuildConfig.VERSION_NAME)
         return if (cmp > 0) {
             UpdateResult(

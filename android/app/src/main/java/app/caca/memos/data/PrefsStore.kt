@@ -36,4 +36,28 @@ class PrefsStore(context: Context) {
             .putString("updateReleaseUrl", cfg.updateCache.releaseUrl)
             .apply()
     }
+
+    fun loadDraft(): Triple<String, List<String>, Boolean> {
+        val text = prefs.getString("draftContent", "") ?: ""
+        val tagsRaw = prefs.getString("draftTags", "") ?: ""
+        val tags = tagsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val pinned = prefs.getBoolean("draftPinned", false)
+        return Triple(text, tags, pinned)
+    }
+
+    fun saveDraft(content: String, tags: List<String>, pinned: Boolean) {
+        prefs.edit()
+            .putString("draftContent", content)
+            .putString("draftTags", tags.joinToString(","))
+            .putBoolean("draftPinned", pinned)
+            .apply()
+    }
+
+    fun clearDraft() {
+        prefs.edit()
+            .remove("draftContent")
+            .remove("draftTags")
+            .remove("draftPinned")
+            .apply()
+    }
 }

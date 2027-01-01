@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -87,11 +88,12 @@ fun CalendarTab(state: CacaAppState) {
     var hDragAccum by remember { mutableFloatStateOf(0f) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top App Bar (matches v2 design: month + year, update pill to left of Settings, NO expand icon!)
+        // Unified Top Bar extending seamlessly behind the system status bar (zero top straight-edge cut!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(p.card)
+                .statusBarsPadding()
                 .padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -293,11 +295,11 @@ fun CalendarTab(state: CacaAppState) {
                                             )
                                         }
                                         for (m in dayMemos.take(3)) {
-                                            val (bg, fg, strike) = when {
-                                                m.isTodo() -> Triple(p.todoBg, p.todo, false)
-                                                m.isDone() -> Triple(p.doneBg, p.done, true)
-                                                m.pinned -> Triple(p.accentSoft, p.accentInk, false)
-                                                else -> Triple(p.flat, p.text, false)
+                                            val (bg, fg) = when {
+                                                m.isTodo() -> p.todoBg to p.todo
+                                                m.isDone() -> p.doneBg to p.done
+                                                m.pinned -> p.accentSoft to p.accentInk
+                                                else -> p.flat to p.text
                                             }
                                             Box(
                                                 modifier = Modifier
@@ -313,7 +315,6 @@ fun CalendarTab(state: CacaAppState) {
                                                     color = fg,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    textDecoration = if (strike) TextDecoration.LineThrough else TextDecoration.None,
                                                 )
                                             }
                                         }

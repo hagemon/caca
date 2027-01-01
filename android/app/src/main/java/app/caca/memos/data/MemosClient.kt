@@ -432,9 +432,9 @@ class MemosClient {
 
     suspend fun checkGithubUpdate(currentVersion: String, etag: String): UpdateResult =
         withContext(Dispatchers.IO) {
-            val cur = currentVersion.trim().removePrefix("v").ifEmpty { "0.1.0" }
+            val cur = currentVersion.trim().removePrefix("v").removePrefix("android-v").ifEmpty { "0.1.0" }
             val reqBuilder = Request.Builder()
-                .url("https://api.github.com/repos/$GITHUB_REPO/releases/latest")
+                .url("https://api.github.com/repos/$GITHUB_REPO/releases?per_page=15")
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "Caca-Android/$cur")
             if (etag.isNotBlank()) {
@@ -461,9 +461,42 @@ class MemosClient {
                     if (!resp.isSuccessful) {
                         return@withContext UpdateResult(checked = true, error = "HTTP ${resp.code}")
                     }
-                    val obj = JSONObject(resp.body?.string().orEmpty())
-                    val latest = obj.optString("tag_name", "").trim().removePrefix("v")
-                    val htmlUrl = obj.optString("html_url", "")
+                    val arr = JSONArray(resp.body?.string().orEmpty())
+                    // Only consider releases that target Android (tag starting with android-v OR containing an .apk asset)
+                    var matchedRel: JSONObject? = null
+                    for (i in 0 until arr.length()) {
+                        val rel = arr.optJSONObject(i) ?: continue
+                        if (rel.optBoolean("draft", false)) continue
+                        val tag = rel.optString("tag_name", "").trim()
+                        val assets = rel.optJSONArray("assets")
+                        var hasApk = false
+                        if (assets != null) {
+                            for (j in 0 until assets.length()) {
+                                val name = assets.optJSONObject(j)?.optString("name", "").orEmpty()
+                                if (name.endsWith(".apk", ignoreCase = true)) {
+                                    hasApk = true
+                                    break
+                                }
+                            }
+                        }
+                        if (tag.startsWith("android-v", ignoreCase = true) || hasApk) {
+                            matchedRel = rel
+                            break
+                        }
+                    }
+                    if (matchedRel == null) {
+                        return@withContext UpdateResult(
+                            checked = true,
+                            isLatest = true,
+                            latestVersion = cur,
+                            etag = respEtag,
+                        )
+                    }
+                    val latest = matchedRel.optString("tag_name", "")
+                        .trim()
+                        .removePrefix("android-")
+                        .removePrefix("v")
+                    val htmlUrl = matchedRel.optString("html_url", "")
                     if (latest.isEmpty() || compareSemver(latest, cur) <= 0) {
                         UpdateResult(
                             checked = true,

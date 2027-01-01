@@ -84,15 +84,16 @@ class MarkdownVisualTransformation(private val p: SunbeamPalette) : VisualTransf
                         end,
                     )
                 } else {
-                    val headingMatch = Regex("""^(#{1,4})\s+""").find(line)
+                    val headingMatch = Regex("""^(#{1,5})\s+""").find(line)
                     if (headingMatch != null) {
                         val hashesEnd = idx + headingMatch.value.length
                         val level = headingMatch.groupValues[1].length
                         val sz = when (level) {
-                            1 -> 20.sp
-                            2 -> 18.sp
-                            3 -> 16.5.sp
-                            else -> 15.5.sp
+                            1 -> 21.sp
+                            2 -> 19.sp
+                            3 -> 17.5.sp
+                            4 -> 16.sp
+                            else -> 15.sp
                         }
                         addStyle(SpanStyle(fontSize = sz, fontWeight = FontWeight.Bold, color = p.text), idx, end)
                         addStyle(dimMarker, idx, hashesEnd)
@@ -375,8 +376,8 @@ private fun parseMarkdownBlocks(content: String): List<MdBlock> {
             i++
             continue
         }
-        // Heading
-        val hMatch = Regex("""^(#{1,4})\s+(.+)$""").matchEntire(trimmed)
+        // Heading H1..H5
+        val hMatch = Regex("""^(#{1,5})\s+(.+)$""").matchEntire(trimmed)
         if (hMatch != null) {
             blocks.add(MdBlock.Heading(hMatch.groupValues[1].length, hMatch.groupValues[2]))
             i++
@@ -779,5 +780,40 @@ object MarkdownEditorOps {
         val lineStart = text.lastIndexOf('\n', (pos - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
         val next = text.substring(0, lineStart) + prefix + text.substring(lineStart)
         return TextFieldValue(next, TextRange(pos + prefix.length))
+    }
+
+    /** Cycles the current line's heading level: None -> H1 -> H2 -> H3 -> H4 -> H5 -> None. */
+    fun cycleHeadingLevel(value: TextFieldValue): TextFieldValue {
+        val text = value.text
+        val pos = value.selection.start.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (pos - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        val line = text.substring(lineStart, lineEnd)
+
+        val match = Regex("""^(#{1,5})\s+""").find(line)
+        val (oldPrefixLen, newPrefix) = if (match == null) {
+            0 to "# "
+        } else {
+            val curLevel = match.groupValues[1].length
+            if (curLevel >= 5) {
+                match.value.length to ""
+            } else {
+                match.value.length to ("#".repeat(curLevel + 1) + " ")
+            }
+        }
+        val next = text.substring(0, lineStart) + newPrefix + line.substring(oldPrefixLen) + text.substring(lineEnd)
+        val delta = newPrefix.length - oldPrefixLen
+        val nextCursor = (pos + delta).coerceIn(lineStart, next.length)
+        return TextFieldValue(next, TextRange(nextCursor))
+    }
+
+    /** Returns the heading level (0..5) of the line at the current cursor position. */
+    fun currentHeadingLevel(value: TextFieldValue): Int {
+        val text = value.text
+        val pos = value.selection.start.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (pos - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        val line = text.substring(lineStart, lineEnd)
+        return Regex("""^(#{1,5})\s+""").find(line)?.groupValues?.get(1)?.length ?: 0
     }
 }

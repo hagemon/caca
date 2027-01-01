@@ -268,6 +268,28 @@ object CacaIcons {
         }
     }
 
+    val EyeOff: ImageVector by lazy {
+        strokeIcon("EyeOff") {
+            sPath { moveTo(3f, 3f); lineTo(21f, 21f) }
+            sPath {
+                moveTo(10.6f, 10.6f)
+                arcToRelative(2f, 2f, 0f, false, false, 2.8f, 2.8f)
+            }
+            sPath {
+                moveTo(9.9f, 5.1f)
+                curveTo(10.6f, 5f, 11.3f, 5f, 12f, 5f)
+                curveTo(16.5f, 5f, 20f, 8.2f, 22f, 12f)
+                curveTo(21.3f, 13.4f, 20.4f, 14.6f, 19.3f, 15.6f)
+            }
+            sPath {
+                moveTo(6.6f, 6.6f)
+                curveTo(4.6f, 8f, 3.1f, 9.9f, 2f, 12f)
+                curveTo(4f, 15.8f, 7.5f, 19f, 12f, 19f)
+                curveTo(13.8f, 19f, 15.4f, 18.5f, 16.9f, 17.7f)
+            }
+        }
+    }
+
     val Edit: ImageVector by lazy {
         strokeIcon("Edit") {
             sPath { moveTo(12f, 20f); horizontalLineTo(21f) }

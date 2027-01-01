@@ -5,13 +5,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -23,11 +34,14 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import app.caca.memos.ui.BottomTab
 import app.caca.memos.ui.CacaAppState
 import app.caca.memos.ui.CacaIcons
@@ -55,6 +69,7 @@ class MainActivity : ComponentActivity() {
                 themeMode = appState.themeMode,
                 accentId = appState.accentId,
             ) {
+                SyncSystemBarIcons(this)
                 CacaRoot(appState)
             }
         }
@@ -69,15 +84,25 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun SyncSystemBarIcons(activity: ComponentActivity) {
+    val p = LocalSunbeam.current
+    val view = LocalView.current
+    SideEffect {
+        val controller = WindowCompat.getInsetsController(activity.window, view)
+        controller.isAppearanceLightStatusBars = !p.isDark
+        controller.isAppearanceLightNavigationBars = !p.isDark
+    }
+}
+
+@Composable
 private fun CacaRoot(state: CacaAppState) {
     val p = LocalSunbeam.current
 
-    // Handle Android system back gesture cleanly across overlays
-    BackHandler(enabled = state.lightboxImage != null || state.actionSheetMemo != null || state.editorOpen || state.settingsOpen) {
+    // Non-editor overlays back handling (EditorScreen handles its own BackHandler for Save/Draft prompts!)
+    BackHandler(enabled = !state.editorOpen && (state.lightboxImage != null || state.actionSheetMemo != null || state.settingsOpen)) {
         when {
             state.lightboxImage != null -> state.lightboxImage = null
             state.actionSheetMemo != null -> state.actionSheetMemo = null
-            state.editorOpen -> state.editorOpen = false
             state.settingsOpen -> state.settingsOpen = false
         }
     }
@@ -97,12 +122,36 @@ private fun CacaRoot(state: CacaAppState) {
             else -> MainWorkspace(state)
         }
 
-        if (state.editorOpen) {
+        // Material 3 Container-Rise / Shared-Y Axis Transition for Editor
+        AnimatedVisibility(
+            visible = state.editorOpen,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetY = { it / 5 },
+            ) + fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)),
+            exit = slideOutVertically(
+                animationSpec = tween(190),
+                targetOffsetY = { it / 6 },
+            ) + fadeOut(tween(180)) + scaleOut(targetScale = 0.97f, animationSpec = tween(180)),
+        ) {
             EditorScreen(state)
         }
-        if (state.settingsOpen) {
+
+        // Material 3 Shared-X Axis Push Transition for Settings
+        AnimatedVisibility(
+            visible = state.settingsOpen,
+            enter = slideInHorizontally(
+                animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetX = { it / 3 },
+            ) + fadeIn(tween(200)),
+            exit = slideOutHorizontally(
+                animationSpec = tween(180),
+                targetOffsetX = { it / 3 },
+            ) + fadeOut(tween(160)),
+        ) {
             SettingsScreen(state)
         }
+
         state.actionSheetMemo?.let { memo ->
             MemoActionSheet(memo = memo, state = state)
         }
@@ -162,7 +211,6 @@ private fun MainWorkspace(state: CacaAppState) {
             }
         },
         floatingActionButton = {
-            // Scaffold automatically positions FAB cleanly above NavigationBar with proper margin (never overlaps tabs!)
             FloatingActionButton(
                 onClick = { state.openNewEditor() },
                 containerColor = p.accent,
@@ -180,14 +228,19 @@ private fun MainWorkspace(state: CacaAppState) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .padding(bottom = innerPadding.calculateBottomPadding()),
         ) {
-            when (state.activeTab) {
-                BottomTab.CALENDAR -> CalendarTab(state)
-                BottomTab.TIMELINE -> TimelineTab(state)
-                BottomTab.TASKS -> TasksTab(state)
-                BottomTab.ORGANIZE -> OrganizeTab(state)
+            Crossfade(
+                targetState = state.activeTab,
+                animationSpec = tween(160),
+                label = "bottomTabSwitch",
+            ) { tab ->
+                when (tab) {
+                    BottomTab.CALENDAR -> CalendarTab(state)
+                    BottomTab.TIMELINE -> TimelineTab(state)
+                    BottomTab.TASKS -> TasksTab(state)
+                    BottomTab.ORGANIZE -> OrganizeTab(state)
+                }
             }
         }
     }

@@ -237,12 +237,29 @@ fun removeTagFromContent(content: String, tag: String): String {
         .joinToString("\n")
 }
 
-fun appendTagToContent(content: String, rawTag: String): String {
-    val tag = sanitizeTag(rawTag)
-    if (tag.isEmpty()) return content
-    if (extractInlineTags(content).any { it.equals(tag, ignoreCase = true) }) return content
-    val base = content.trimEnd()
-    return if (base.isEmpty()) "#$tag" else "$base\n#$tag"
+fun stripTagLinesForEditor(content: String): Pair<String, List<String>> {
+    val tags = extractInlineTags(content)
+    val cleanedLines = content.lines().mapNotNull { line ->
+        val trimmed = line.trim()
+        if (trimmed.isNotEmpty() && Regex("""^(#[^\s#]+\s*)+$""").matches(trimmed)) {
+            null
+        } else {
+            line
+        }
+    }
+    val body = cleanedLines.dropLastWhile { it.isBlank() }.joinToString("\n")
+    return Pair(body, tags)
+}
+
+fun composeContentWithTags(body: String, tags: List<String>): String {
+    val cleanBody = body.trimEnd()
+    val cleanTags = tags.map { sanitizeTag(it) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+    if (cleanTags.isEmpty()) return cleanBody
+    val existingInline = extractInlineTags(cleanBody).map { it.lowercase() }.toSet()
+    val toAppend = cleanTags.filter { it.lowercase() !in existingInline }
+    if (toAppend.isEmpty()) return cleanBody
+    val tagLine = toAppend.joinToString(" ") { "#$it" }
+    return if (cleanBody.isEmpty()) tagLine else "$cleanBody\n$tagLine"
 }
 
 fun compareSemver(a: String, b: String): Int {
