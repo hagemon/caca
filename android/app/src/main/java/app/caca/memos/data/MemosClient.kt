@@ -15,6 +15,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -462,25 +464,31 @@ class MemosClient {
                         return@withContext UpdateResult(checked = true, error = "HTTP ${resp.code}")
                     }
                     val arr = JSONArray(resp.body?.string().orEmpty())
-                    // Only consider releases that target Android (tag starting with android-v OR containing an .apk asset)
                     var matchedRel: JSONObject? = null
+                    var matchedApkName = ""
+                    var matchedApkUrl = ""
                     for (i in 0 until arr.length()) {
                         val rel = arr.optJSONObject(i) ?: continue
                         if (rel.optBoolean("draft", false)) continue
                         val tag = rel.optString("tag_name", "").trim()
                         val assets = rel.optJSONArray("assets")
-                        var hasApk = false
+                        var apkName = ""
+                        var apkUrl = ""
                         if (assets != null) {
                             for (j in 0 until assets.length()) {
-                                val name = assets.optJSONObject(j)?.optString("name", "").orEmpty()
+                                val a = assets.optJSONObject(j) ?: continue
+                                val name = a.optString("name", "")
                                 if (name.endsWith(".apk", ignoreCase = true)) {
-                                    hasApk = true
+                                    apkName = name
+                                    apkUrl = a.optString("browser_download_url", "")
                                     break
                                 }
                             }
                         }
-                        if (tag.startsWith("android-v", ignoreCase = true) || hasApk) {
+                        if (tag.startsWith("android-v", ignoreCase = true) || apkUrl.isNotEmpty()) {
                             matchedRel = rel
+                            matchedApkName = apkName
+                            matchedApkUrl = apkUrl
                             break
                         }
                     }
@@ -503,6 +511,8 @@ class MemosClient {
                             isLatest = true,
                             latestVersion = latest.ifEmpty { cur },
                             releaseUrl = htmlUrl,
+                            assetName = matchedApkName,
+                            downloadUrl = matchedApkUrl,
                             etag = respEtag,
                         )
                     } else {
@@ -511,6 +521,8 @@ class MemosClient {
                             hasUpdate = true,
                             latestVersion = latest,
                             releaseUrl = htmlUrl,
+                            assetName = matchedApkName,
+                            downloadUrl = matchedApkUrl,
                             etag = respEtag,
                         )
                     }
@@ -519,6 +531,43 @@ class MemosClient {
                 UpdateResult(checked = true, error = e.message ?: e.javaClass.simpleName)
             }
         }
+
+    suspend fun downloadFile(
+        url: String,
+        target: File,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        target.parentFile?.mkdirs()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Caca-Android/${app.caca.memos.BuildConfig.VERSION_NAME}")
+            .build()
+        val dlClient = http.newBuilder()
+            .readTimeout(120, TimeUnit.SECONDS)
+            .callTimeout(300, TimeUnit.SECONDS)
+            .build()
+        dlClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            val body = resp.body ?: throw IOException("Empty response body")
+            val total = body.contentLength()
+            var downloaded = 0L
+            val tmp = File(target.parentFile, target.name + ".part")
+            body.byteStream().use { input ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        downloaded += n
+                        onProgress(downloaded, total)
+                    }
+                }
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) throw IOException("Failed to finalize APK file")
+        }
+    }
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 

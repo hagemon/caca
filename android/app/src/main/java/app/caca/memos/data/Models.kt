@@ -125,6 +125,8 @@ data class UpdateCache(
     val etag: String = "",
     val latestVersion: String = "",
     val releaseUrl: String = "",
+    val assetName: String = "",
+    val downloadUrl: String = "",
 )
 
 data class UpdateResult(
@@ -134,6 +136,8 @@ data class UpdateResult(
     val notModified: Boolean = false,
     val latestVersion: String = "",
     val releaseUrl: String = "",
+    val assetName: String = "",
+    val downloadUrl: String = "",
     val etag: String = "",
     val error: String = "",
 )

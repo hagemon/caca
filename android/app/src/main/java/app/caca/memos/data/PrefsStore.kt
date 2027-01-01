@@ -18,6 +18,8 @@ class PrefsStore(context: Context) {
             etag = prefs.getString("updateEtag", "") ?: "",
             latestVersion = prefs.getString("updateLatestVersion", "") ?: "",
             releaseUrl = prefs.getString("updateReleaseUrl", "") ?: "",
+            assetName = prefs.getString("updateAssetName", "") ?: "",
+            downloadUrl = prefs.getString("updateDownloadUrl", "") ?: "",
         ),
     )
 
@@ -34,6 +36,8 @@ class PrefsStore(context: Context) {
             .putString("updateEtag", cfg.updateCache.etag)
             .putString("updateLatestVersion", cfg.updateCache.latestVersion)
             .putString("updateReleaseUrl", cfg.updateCache.releaseUrl)
+            .putString("updateAssetName", cfg.updateCache.assetName)
+            .putString("updateDownloadUrl", cfg.updateCache.downloadUrl)
             .apply()
     }
 

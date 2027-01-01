@@ -1051,14 +1051,37 @@ fun SettingsScreen(state: CacaAppState) {
                         color = p.accentInk,
                     )
                     Button(
-                        onClick = {
-                            val target = upd.releaseUrl.ifBlank { "https://github.com/hagemon/caca/releases" }
-                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
-                        },
+                        enabled = !state.updateInstalling,
+                        onClick = { state.installAndroidUpdate() },
                         colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentFg),
                         shape = RoundedCornerShape(999.dp),
                     ) {
-                        Text(state.tr("settings.viewRelease"), fontSize = 13.sp)
+                        if (state.updateInstalling) {
+                            CircularProgressIndicator(
+                                color = p.accentFg,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = state.tr("settings.updating"),
+                                fontSize = 13.sp,
+                            )
+                            if (state.updateProgress.isNotEmpty()) {
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = state.updateProgress,
+                                    fontSize = 12.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.width(38.dp),
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = if (upd.downloadUrl.isNotBlank()) state.tr("settings.updateNow") else state.tr("settings.viewRelease"),
+                                fontSize = 13.sp,
+                            )
+                        }
                     }
                 } else {
                     TextButton(

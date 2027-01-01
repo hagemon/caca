@@ -1,10 +1,14 @@
 package app.caca.memos.ui
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import java.io.File
 import app.caca.memos.BuildConfig
 import app.caca.memos.data.AppConfig
 import app.caca.memos.data.Attachment
@@ -94,8 +98,10 @@ class CacaAppState(private val appContext: Context) {
     var tagStats by mutableStateOf<List<TagStat>>(emptyList())
     var organizeRefreshing by mutableStateOf(false)
 
-    // Update checker (1-hour throttled + ETag 304)
+    // Update checker (1-hour throttled + ETag 304 + in-app APK installer)
     var updateChecking by mutableStateOf(false)
+    var updateInstalling by mutableStateOf(false)
+    var updateProgress by mutableStateOf("")
     var updateResult by mutableStateOf(hydrateUpdateCache(config.updateCache))
     private var lastUpdateAttemptMs: Long = config.updateCache.lastCheckedAt
     private var updateInFlight = false
@@ -527,6 +533,8 @@ class CacaAppState(private val appContext: Context) {
                 hasUpdate = true,
                 latestVersion = cache.latestVersion,
                 releaseUrl = cache.releaseUrl,
+                assetName = cache.assetName,
+                downloadUrl = cache.downloadUrl,
                 etag = cache.etag,
             )
         } else {
@@ -535,6 +543,8 @@ class CacaAppState(private val appContext: Context) {
                 isLatest = true,
                 latestVersion = cache.latestVersion,
                 releaseUrl = cache.releaseUrl,
+                assetName = cache.assetName,
+                downloadUrl = cache.downloadUrl,
                 etag = cache.etag,
             )
         }
@@ -578,6 +588,8 @@ class CacaAppState(private val appContext: Context) {
                         etag = res.etag,
                         latestVersion = res.latestVersion,
                         releaseUrl = res.releaseUrl,
+                        assetName = res.assetName,
+                        downloadUrl = res.downloadUrl,
                     )
                     config = config.copy(updateCache = nextCache)
                     store.save(config)
@@ -586,6 +598,51 @@ class CacaAppState(private val appContext: Context) {
             } finally {
                 updateInFlight = false
                 if (!silent) updateChecking = false
+            }
+        }
+    }
+
+    fun installAndroidUpdate() {
+        if (updateInstalling) return
+        val res = updateResult
+        if (!res.hasUpdate) return
+        val url = res.downloadUrl.trim()
+        if (url.isEmpty()) {
+            val fallback = res.releaseUrl.ifBlank { "https://github.com/hagemon/caca/releases" }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(fallback)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(intent)
+            return
+        }
+
+        updateInstalling = true
+        updateProgress = ""
+        scope.launch {
+            try {
+                val updatesDir = File(appContext.cacheDir, "updates")
+                val apkName = res.assetName.ifBlank { "caca-android-${res.latestVersion}.apk" }
+                val targetFile = File(updatesDir, apkName)
+                client.downloadFile(url, targetFile) { downloaded, total ->
+                    if (total > 0) {
+                        val pct = "${(downloaded * 100 / total).coerceIn(0, 100)}%"
+                        scope.launch { updateProgress = pct }
+                    }
+                }
+                val uri = FileProvider.getUriForFile(
+                    appContext,
+                    "${appContext.packageName}.fileprovider",
+                    targetFile,
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(installIntent)
+            } catch (e: Exception) {
+                showToast(e.message ?: "下载更新失败")
+            } finally {
+                updateInstalling = false
+                updateProgress = ""
             }
         }
     }
