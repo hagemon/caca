@@ -58,7 +58,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,7 +101,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 @Composable
 fun LoginScreen(state: CacaAppState) {
@@ -300,11 +305,21 @@ fun EditorScreen(state: CacaAppState) {
     val initialTags = initBundle.second
     val initialPinned = initBundle.third
     val initialDate = state.editorInitialDate
+    val initialTime = remember(editing?.name, state.editorInitialDate) {
+        editing?.localDateTime()?.toLocalTime()?.truncatedTo(ChronoUnit.MINUTES)
+            ?: if (state.editorInitialDate == LocalDate.now()) {
+                LocalTime.now().truncatedTo(ChronoUnit.MINUTES)
+            } else {
+                LocalTime.of(17, 30)
+            }
+    }
     val initialAttNames = remember(editing?.name) { editing?.attachments?.map { it.name }.orEmpty() }
 
     var fieldValue by remember(editing?.name) { mutableStateOf(TextFieldValue(initialBody)) }
     val editorTags = remember(editing?.name) { mutableStateListOf<String>().apply { addAll(initialTags) } }
     var selectedDate by remember(editing?.name, state.editorInitialDate) { mutableStateOf(initialDate) }
+    var selectedTime by remember(editing?.name, state.editorInitialDate) { mutableStateOf(initialTime) }
+    var timeExplicitlySet by remember(editing?.name, state.editorInitialDate) { mutableStateOf(false) }
     var pinned by remember(editing?.name) { mutableStateOf(initialPinned) }
     val attachments = remember(editing?.name) {
         mutableStateListOf<Attachment>().apply {
@@ -316,9 +331,11 @@ fun EditorScreen(state: CacaAppState) {
     var saving by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
     var showExitConfirm by remember { mutableStateOf(false) }
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
 
     val hasTodo = editorTags.any { it.equals("todo", ignoreCase = true) }
     val hasDone = editorTags.any { it.equals("done", ignoreCase = true) }
@@ -331,6 +348,7 @@ fun EditorScreen(state: CacaAppState) {
         fieldValue.text != initialBody ||
             editorTags.toList() != initialTags ||
             selectedDate != initialDate ||
+            selectedTime != initialTime ||
             pinned != initialPinned ||
             attachments.map { it.name } != initialAttNames
     } else {
@@ -359,6 +377,8 @@ fun EditorScreen(state: CacaAppState) {
             val res = state.saveMemoFromEditor(
                 content = fullContent,
                 date = selectedDate,
+                time = selectedTime,
+                timeExplicitlySet = timeExplicitlySet,
                 pinned = pinned,
                 attachments = attachments.toList(),
             )
@@ -376,7 +396,7 @@ fun EditorScreen(state: CacaAppState) {
     }
 
     // Intercept Android system back gesture cleanly
-    BackHandler(enabled = !showDatePicker && !showAddTagDialog && !showExitConfirm) {
+    BackHandler(enabled = !showDatePicker && !showTimePicker && !showAddTagDialog && !showExitConfirm) {
         requestCloseEditor()
     }
 
@@ -431,23 +451,47 @@ fun EditorScreen(state: CacaAppState) {
                 IconButton(onClick = { requestCloseEditor() }, modifier = Modifier.size(36.dp)) {
                     Icon(CacaIcons.ArrowBack, contentDescription = null, tint = p.text, modifier = Modifier.size(20.dp))
                 }
+                // Unified Date + Time selector pill (tap date or time directly!)
                 Row(
                     modifier = Modifier
                         .height(30.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(p.flat)
-                        .clickable { showDatePicker = true }
-                        .padding(horizontal = 10.dp),
+                        .background(p.flat),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        text = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = p.text,
+                    Row(
+                        modifier = Modifier
+                            .clickable { showDatePicker = true }
+                            .padding(start = 10.dp, end = 7.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = p.text,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(0.8.dp)
+                            .height(12.dp)
+                            .background(p.border),
                     )
-                    Icon(CacaIcons.ChevronDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(13.dp))
+                    Row(
+                        modifier = Modifier
+                            .clickable { showTimePicker = true }
+                            .padding(start = 7.dp, end = 9.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = selectedTime.format(timeFormatter),
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            color = p.textMuted,
+                        )
+                    }
                 }
             }
 
@@ -794,7 +838,12 @@ fun EditorScreen(state: CacaAppState) {
                 TextButton(
                     onClick = {
                         pickerState.selectedDateMillis?.let { ms ->
-                            selectedDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            selectedDate = picked
+                            // When moving a new memo to another date without a custom time, default to 17:30
+                            if (editing == null && !timeExplicitlySet && picked != LocalDate.now()) {
+                                selectedTime = LocalTime.of(17, 30)
+                            }
                         }
                         showDatePicker = false
                     },
@@ -806,6 +855,35 @@ fun EditorScreen(state: CacaAppState) {
         ) {
             DatePicker(state = pickerState)
         }
+    }
+
+    if (showTimePicker) {
+        val tpState = rememberTimePickerState(
+            initialHour = selectedTime.hour,
+            initialMinute = selectedTime.minute,
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            containerColor = p.card,
+            text = {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TimePicker(state = tpState)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        selectedTime = LocalTime.of(tpState.hour, tpState.minute)
+                        timeExplicitlySet = true
+                        showTimePicker = false
+                    },
+                ) { Text(state.tr("common.confirm"), color = p.accentInk, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text(state.tr("common.cancel"), color = p.textMuted) }
+            },
+        )
     }
 
     if (showAddTagDialog) {

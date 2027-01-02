@@ -127,8 +127,7 @@ fun CalendarTab(state: CacaAppState) {
 
     val displayedMonth = baseMonth.plusMonths((monthPagerState.currentPage - MONTH_PAGER_BASE).toLong())
     val selectedDay = state.calSelectedDay
-    val selectedInDisplayed = selectedDay != null && YearMonth.from(selectedDay) == displayedMonth
-    val visibleMemos = state.calendarVisibleMemos(displayedMonth)
+    val visibleMemos = state.calendarVisibleMemos()
     val weekdays = remember(state.language) {
         if (state.language == "en") listOf("M", "T", "W", "T", "F", "S", "S")
         else listOf("一", "二", "三", "四", "五", "六", "日")
@@ -511,11 +510,7 @@ fun CalendarTab(state: CacaAppState) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (!selectedInDisplayed || selectedDay == null) {
-                                state.tr("cal.monthLabel", displayedMonth.monthValue)
-                            } else {
-                                state.tr("cal.dayLabel", selectedDay.monthValue, selectedDay.dayOfMonth)
-                            },
+                            text = state.tr("cal.dayLabel", selectedDay.monthValue, selectedDay.dayOfMonth),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = p.textMuted,
@@ -554,7 +549,7 @@ fun CalendarTab(state: CacaAppState) {
                     }
                 } else {
                     items(visibleMemos, key = { it.name }) { memo ->
-                        MemoCard(memo = memo, state = state, showDate = !selectedInDisplayed)
+                        MemoCard(memo = memo, state = state, showDate = false)
                     }
                 }
             }
@@ -566,7 +561,7 @@ fun CalendarTab(state: CacaAppState) {
 private fun CalendarMonthPage(
     pageYm: YearMonth,
     today: LocalDate,
-    selectedDay: LocalDate?,
+    selectedDay: LocalDate,
     state: CacaAppState,
     usableExpandedDp: Dp,
     compactRowHPx: Float,
@@ -581,7 +576,7 @@ private fun CalendarMonthPage(
     }
 
     val anchorDay = when {
-        selectedDay != null && YearMonth.from(selectedDay) == pageYm -> selectedDay
+        YearMonth.from(selectedDay) == pageYm -> selectedDay
         YearMonth.from(today) == pageYm -> today
         else -> pageYm.atDay(1)
     }

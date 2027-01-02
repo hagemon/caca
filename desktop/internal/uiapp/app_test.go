@@ -253,26 +253,33 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 		t.Fatalf("expected quickShortcut 'Cmd+Shift+M', got %q", app.quickShortcut.Peek())
 	}
 
-	// 5c. Quick Capture mini window renders date picker & Task Decompose button (always visible, greyed out without key).
+	// 5c. Quick Capture mini window renders date+time picker & Task Decompose button (always visible, greyed out without key).
 	app.quickDate.Set("2026-12-25")
+	app.quickTime.Set("17:30")
 	qtt := ui.NewTester(app.quickCaptureView, 460, 276)
 	defer qtt.Close()
 	qtt.Frame()
 	if _, ok := qtt.Find("发布"); !ok {
 		t.Fatal("expected Publish button in quick capture window")
 	}
-	if _, ok := qtt.Find("2026-12-25"); !ok {
-		t.Fatal("expected date picker showing selected date in quick capture window")
+	if _, ok := qtt.Find("2026-12-25 17:30"); !ok {
+		t.Fatal("expected date+time picker showing selected date and time in quick capture window")
 	}
 	if _, ok := qtt.Find("任务拆解"); !ok {
 		t.Fatal("expected Task Decompose button always visible in quick capture window")
 	}
-	// Verify decomposed tasks preview UI renders cleanly with concise Title + supporting Content details.
+	// Verify decomposed tasks preview UI renders cleanly with concise Title + supporting Content details + default 17:30 time.
 	app.quickTasks.Set([]ai.DecomposedTask{
-		{Date: "2027-01-05", Title: "提交专家考评表", Content: "交给综合部小张"},
+		{Date: "2027-01-05", Time: "10:00", Title: "提交专家考评表", Content: "交给综合部小张"},
 		{Date: "2026-12-30", Title: "买鸟粮"},
 	})
 	qtt.Frame()
+	if _, ok := qtt.Find("2027-01-05 10:00"); !ok {
+		t.Fatal("expected explicit time in decomposed task preview")
+	}
+	if _, ok := qtt.Find("2026-12-30 17:30"); !ok {
+		t.Fatal("expected default 17:30 time in decomposed task preview")
+	}
 	if _, ok := qtt.Find("提交专家考评表"); !ok {
 		t.Fatal("expected concise task title in decomposed task preview")
 	}
@@ -285,14 +292,14 @@ func TestCacaSunbeamV2Flows(t *testing.T) {
 	app.quickTasks.Set([]ai.DecomposedTask{})
 	qtt.Frame()
 
-	// 5d. Editor top-right Date Picker & Todo/Done toggles (default OFF for new note).
+	// 5d. Editor top-right Date+Time Picker & Todo/Done toggles (default OFF for new note, default 17:30 for non-today date).
 	app.openNewMemoEditor("2026-12-20")
 	tt.Frame()
-	if app.editorDate.Peek() != "2026-12-20" {
-		t.Fatalf("expected editorDate '2026-12-20', got %q", app.editorDate.Peek())
+	if app.editorDate.Peek() != "2026-12-20" || app.editorTime.Peek() != "17:30" {
+		t.Fatalf("expected editorDate '2026-12-20' and editorTime '17:30', got %q %q", app.editorDate.Peek(), app.editorTime.Peek())
 	}
-	if _, ok := tt.Find("2026-12-20"); !ok {
-		t.Fatal("expected date picker button displaying '2026-12-20' in editor top-right")
+	if _, ok := tt.Find("2026-12-20 17:30"); !ok {
+		t.Fatal("expected date+time picker button displaying '2026-12-20 17:30' in editor top-right")
 	}
 	if len(memos.ExtractTags(app.editorContent.Peek())) != 0 {
 		t.Fatalf("expected todo/done off by default for new note, got content=%q", app.editorContent.Peek())

@@ -136,7 +136,10 @@ type appModel struct {
 	editorVisibility   *ui.Signal[string]
 	editorPinned       *ui.Signal[bool]
 	editorDate         *ui.Signal[string] // "YYYY-MM-DD" selected in editor date picker
+	editorTime         *ui.Signal[string] // "HH:mm" selected in editor time picker
 	editorOrigDate     *ui.Signal[string] // original date when editing an existing memo
+	editorOrigTimeStr  *ui.Signal[string] // original "HH:mm" when editing an existing memo
+	editorTimeTouched  bool               // true if user explicitly edited time on a new memo
 	editorOrigTime     time.Time          // original timestamp when editing an existing memo
 	editorAttachments  *ui.Signal[[]memos.Attachment]
 	editorTagInput     *ui.Signal[string]
@@ -154,6 +157,8 @@ type appModel struct {
 	quickShortcutErr       *ui.Signal[string]
 	quickContent           *ui.Signal[string]
 	quickDate              *ui.Signal[string]
+	quickTime              *ui.Signal[string]
+	quickTimeTouched       bool
 	quickVisibility        *ui.Signal[string]
 	quickAttachments       *ui.Signal[[]memos.Attachment]
 	quickTagInput          *ui.Signal[string]
@@ -320,7 +325,9 @@ func newAppModel(store *memos.Store) *appModel {
 		editorVisibility:  ui.NewSignal("PRIVATE"),
 		editorPinned:      ui.NewSignal(false),
 		editorDate:        ui.NewSignal(today),
+		editorTime:        ui.NewSignal(now.Format("15:04")),
 		editorOrigDate:    ui.NewSignal(""),
+		editorOrigTimeStr: ui.NewSignal(""),
 		editorAttachments: ui.NewSignalFunc([]memos.Attachment{}, nil),
 		editorTagInput:    ui.NewSignal(""),
 		editorSaving:      ui.NewSignal(false),
@@ -334,6 +341,7 @@ func newAppModel(store *memos.Store) *appModel {
 		quickShortcutErr:       ui.NewSignal(""),
 		quickContent:           ui.NewSignal(""),
 		quickDate:              ui.NewSignal(today),
+		quickTime:              ui.NewSignal(now.Format("15:04")),
 		quickVisibility:        ui.NewSignal("PRIVATE"),
 		quickAttachments:       ui.NewSignalFunc([]memos.Attachment{}, nil),
 		quickTagInput:          ui.NewSignal(""),

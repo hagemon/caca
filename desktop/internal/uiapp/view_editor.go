@@ -14,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"caca/internal/ai"
 	arcmdmodel "caca/internal/arcmd/document"
 	arcmdeditor "caca/internal/arcmd/editor"
 	"caca/internal/memos"
@@ -57,15 +58,24 @@ func (a *appModel) currentEditorMarkdown() string {
 }
 
 func (a *appModel) openNewMemoEditor(dateHint string) {
+	now := time.Now()
+	today := now.Format("2006-01-02")
 	dateHint = strings.TrimSpace(dateHint)
 	if dateHint == "" {
-		dateHint = time.Now().Format("2006-01-02")
+		dateHint = today
+	}
+	initTime := now.Format("15:04")
+	if dateHint != today {
+		initTime = ai.DefaultTaskTime
 	}
 	a.editorMemoName.Set("")
 	a.editorVisibility.Set("PRIVATE")
 	a.editorPinned.Set(false)
 	a.editorDate.Set(dateHint)
+	a.editorTime.Set(initTime)
 	a.editorOrigDate.Set("")
+	a.editorOrigTimeStr.Set("")
+	a.editorTimeTouched = false
 	a.editorOrigTime = time.Time{}
 	a.editorAttachments.Set([]memos.Attachment{})
 	a.editorTagInput.Set("")
@@ -90,6 +100,7 @@ func (a *appModel) openEditMemoEditor(m memos.Memo) {
 		origTime = time.Now()
 	}
 	origDate := origTime.Format("2006-01-02")
+	origHM := origTime.Format("15:04")
 	a.editorMemoName.Set(m.Name)
 	vis := m.Visibility
 	if vis == "" {
@@ -98,7 +109,10 @@ func (a *appModel) openEditMemoEditor(m memos.Memo) {
 	a.editorVisibility.Set(vis)
 	a.editorPinned.Set(m.Pinned)
 	a.editorDate.Set(origDate)
+	a.editorTime.Set(origHM)
 	a.editorOrigDate.Set(origDate)
+	a.editorOrigTimeStr.Set(origHM)
+	a.editorTimeTouched = false
 	a.editorOrigTime = origTime
 	a.editorAttachments.Set(slices.Clone(m.Attachments))
 	a.editorTagInput.Set("")
@@ -551,7 +565,10 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 	vis := a.editorVisibility.Peek()
 	pinned := a.editorPinned.Peek()
 	chosenDate := strings.TrimSpace(a.editorDate.Peek())
+	chosenTime := strings.TrimSpace(a.editorTime.Peek())
 	origDate := strings.TrimSpace(a.editorOrigDate.Peek())
+	origTimeStr := strings.TrimSpace(a.editorOrigTimeStr.Peek())
+	timeTouched := a.editorTimeTouched
 	origTime := a.editorOrigTime
 
 	a.editorSaving.Set(true)
@@ -570,10 +587,9 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 				Visibility: vis,
 				State:      "NORMAL",
 			}
-			if chosenDate != "" && chosenDate != time.Now().Format("2006-01-02") {
-				if d, parseErr := time.ParseInLocation("2006-01-02", chosenDate, time.Local); parseErr == nil {
-					now := time.Now()
-					ts := time.Date(d.Year(), d.Month(), d.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.Local)
+			today := time.Now().Format("2006-01-02")
+			if (chosenDate != "" && chosenDate != today) || timeTouched {
+				if ts, ok := combineDateAndTime(chosenDate, chosenTime, time.Now()); ok {
 					payload.CreateTime = ts.UTC().Format(time.RFC3339)
 					savedTime = ts
 				}
@@ -603,13 +619,12 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 				Pinned:     pinned,
 			}
 			mask := []string{"content", "visibility", "pinned"}
-			if chosenDate != "" && chosenDate != origDate {
-				if d, parseErr := time.ParseInLocation("2006-01-02", chosenDate, time.Local); parseErr == nil {
-					ref := origTime
-					if ref.IsZero() {
-						ref = time.Now()
-					}
-					ts := time.Date(d.Year(), d.Month(), d.Day(), ref.Hour(), ref.Minute(), ref.Second(), 0, time.Local)
+			if (chosenDate != "" && chosenDate != origDate) || (chosenTime != "" && chosenTime != origTimeStr) {
+				ref := origTime
+				if ref.IsZero() {
+					ref = time.Now()
+				}
+				if ts, ok := combineDateAndTime(chosenDate, chosenTime, ref); ok {
 					payload.CreateTime = ts.UTC().Format(time.RFC3339)
 					mask = append(mask, "create_time")
 					savedTime = ts
@@ -627,13 +642,18 @@ func (a *appModel) saveEditorMemo(closeAfter bool) {
 				a.editorError.Set(err.Error())
 				return
 			}
-			// Bind created memo name & date so subsequent Cmd/Ctrl+S saves update the SAME memo cleanly!
+			// Bind created memo name & date/time so subsequent Cmd/Ctrl+S saves update the SAME memo cleanly!
 			if savedName != "" {
 				a.editorMemoName.Set(savedName)
 			}
 			if chosenDate != "" {
 				a.editorOrigDate.Set(chosenDate)
 			}
+			if normHM, ok := ai.NormalizeTime(chosenTime); ok {
+				a.editorOrigTimeStr.Set(normHM)
+				a.editorTime.Set(normHM)
+			}
+			a.editorTimeTouched = false
 			if !savedTime.IsZero() {
 				a.editorOrigTime = savedTime
 			}
@@ -1153,17 +1173,54 @@ func (a *appModel) editorPageView(headerPad, buttonsLeft, shown func() float32) 
 	})
 }
 
-func (a *appModel) editorDatePickerView() {
-	a.datePickerView(a.editorDate, false, s.End)
+func combineDateAndTime(dateStr, timeStr string, fallback time.Time) (time.Time, bool) {
+	dateStr = strings.TrimSpace(dateStr)
+	if dateStr == "" {
+		dateStr = fallback.Format("2006-01-02")
+	}
+	d, err := time.ParseInLocation("2006-01-02", dateStr, time.Local)
+	if err != nil {
+		return time.Time{}, false
+	}
+	hh, mm := fallback.Hour(), fallback.Minute()
+	if norm, ok := ai.NormalizeTime(timeStr); ok {
+		if parsedT, tErr := time.Parse("15:04", norm); tErr == nil {
+			hh, mm = parsedT.Hour(), parsedT.Minute()
+		}
+	}
+	return time.Date(d.Year(), d.Month(), d.Day(), hh, mm, 0, 0, time.Local), true
 }
 
-func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, align s.Alignment) {
+func (a *appModel) editorDatePickerView() {
+	a.datePickerView(
+		a.editorDate,
+		a.editorTime,
+		func(pickedDate string) {
+			if a.editorMemoName.Peek() == "" && !a.editorTimeTouched && pickedDate != time.Now().Format("2006-01-02") {
+				a.editorTime.Set(ai.DefaultTaskTime)
+			}
+		},
+		func() { a.editorTimeTouched = true },
+		false,
+		s.End,
+	)
+}
+
+func (a *appModel) datePickerView(
+	dateSig *ui.Signal[string],
+	timeSig *ui.Signal[string],
+	onDatePicked func(string),
+	onTimeChanged func(),
+	compact bool,
+	align s.Alignment,
+) {
 	pickerOpen := ui.NewSignal(false)
 	now := time.Now()
 	pickerYear := ui.NewSignal(now.Year())
 	pickerMonth := ui.NewSignal(int(now.Month()))
+	timeInput := ui.NewSignal(timeSig.Peek())
 
-	syncPickerMonth := func() {
+	syncPickerState := func() {
 		if d, err := time.ParseInLocation("2006-01-02", dateSig.Peek(), time.Local); err == nil {
 			pickerYear.Set(d.Year())
 			pickerMonth.Set(int(d.Month()))
@@ -1171,6 +1228,25 @@ func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, alig
 			t := time.Now()
 			pickerYear.Set(t.Year())
 			pickerMonth.Set(int(t.Month()))
+		}
+		curT := strings.TrimSpace(timeSig.Peek())
+		if curT == "" {
+			curT = ai.DefaultTaskTime
+		}
+		timeInput.Set(curT)
+	}
+
+	commitTimeInput := func() {
+		if norm, ok := ai.NormalizeTime(timeInput.Peek()); ok {
+			timeInput.Set(norm)
+			if timeSig.Peek() != norm {
+				timeSig.Set(norm)
+				if onTimeChanged != nil {
+					onTimeChanged()
+				}
+			}
+		} else {
+			timeInput.Set(timeSig.Peek())
 		}
 	}
 
@@ -1201,25 +1277,32 @@ func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, alig
 		OnClick(func() {
 			next := !pickerOpen.Peek()
 			if next {
-				syncPickerMonth()
+				syncPickerState()
+			} else {
+				commitTimeInput()
 			}
 			pickerOpen.Set(next)
 		}).
 		Children(func() {
 			ui.Icon(icCalendar).Style(s.Size(12.5, 12.5))
 			ui.Text(func() string {
-				if d := strings.TrimSpace(dateSig.Get()); d != "" {
+				d := strings.TrimSpace(dateSig.Get())
+				if d == "" {
+					d = time.Now().Format("2006-01-02")
+				}
+				tm := strings.TrimSpace(timeSig.Get())
+				if tm == "" {
 					return d
 				}
-				return time.Now().Format("2006-01-02")
+				return d + " " + tm
 			}).Style(s.Font(colMonoFont), s.FontSize(fontSz), s.SingleLine(true))
 		})
 
-	panelW := float32(246)
+	panelW := float32(252)
 	panelPad := float32(12)
 	cellH := float32(28)
 	if compact {
-		panelW = 228
+		panelW = 236
 		panelPad = 10
 		cellH = 24
 	}
@@ -1258,7 +1341,14 @@ func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, alig
 				t := time.Now()
 				pickerYear.Set(t.Year())
 				pickerMonth.Set(int(t.Month()))
-				dateSig.Set(t.Format("2006-01-02"))
+				todayKey := t.Format("2006-01-02")
+				nowHM := t.Format("15:04")
+				dateSig.Set(todayKey)
+				timeSig.Set(nowHM)
+				timeInput.Set(nowHM)
+				if onTimeChanged != nil {
+					onTimeChanged()
+				}
 				pickerOpen.Set(false)
 			}).Children(func() {
 				ui.Text(a.trFn("cal.today"))
@@ -1334,7 +1424,10 @@ func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, alig
 								}),
 							).Label(cell.Key).OnClick(func() {
 								dateSig.Set(cell.Key)
-								pickerOpen.Set(false)
+								if onDatePicked != nil {
+									onDatePicked(cell.Key)
+								}
+								timeInput.Set(timeSig.Peek())
 							}).Children(func() {
 								ui.Text(fmt.Sprintf("%d", cell.Day)).Style(
 									s.FontSize(12),
@@ -1347,6 +1440,93 @@ func (a *appModel) datePickerView(dateSig *ui.Signal[string], compact bool, alig
 								)
 							})
 						}
+					})
+				}
+			})
+		})
+
+		// Specific Time row (editable HH:mm + quick presets + Done)
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Padding(6, 0, 0, 0),
+			s.BorderWidth(1, 0, 0, 0),
+			s.BorderColor(colBorder),
+			s.Gap(5),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text(a.trFn("editor.time")).Style(s.FontSize(11.5), s.TextColor(colTextMuted), s.Shrink(0))
+				ui.Box().Style(
+					s.Width(64),
+					s.Height(24),
+					s.Padding(0, 7),
+					s.Radius(6),
+					s.Background(colFlatFace),
+					s.BorderWidth(1),
+					s.BorderColor(colBorder),
+					s.Align(s.Center),
+				).Children(func() {
+					in := ui.TextInputBase(timeInput).
+						Placeholder("17:30").
+						OnSubmit(func() {
+							commitTimeInput()
+							pickerOpen.Set(false)
+						})
+					in.Style(
+						s.Width(s.Fill),
+						s.Height(22),
+						s.Padding(0),
+						s.Background(colTransparent),
+						s.BorderWidth(0),
+						s.Font(colMonoFont),
+						s.FontSize(11.5),
+						s.TextColor(colText),
+					).OnFocus(func(focused bool) {
+						if !focused {
+							commitTimeInput()
+						}
+					})
+				})
+				ui.Spacer()
+				ui.ButtonBase().Style(
+					a.primaryBtnStyle(),
+					s.Height(24),
+					s.Padding(0, 10),
+					s.Radius(6),
+					s.FontSize(11.5),
+				).Label(a.trFn("editor.done")).OnClick(func() {
+					commitTimeInput()
+					pickerOpen.Set(false)
+				}).Children(func() {
+					ui.Text(a.trFn("editor.done"))
+				})
+			})
+
+			// Quick time presets (09:00 / 12:00 / 17:30 / 20:00)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				for _, preset := range []string{"09:00", "12:00", "17:30", "20:00"} {
+					pt := preset
+					ui.ButtonBase().Style(
+						s.Grow(1),
+						s.Basis(0),
+						s.Height(21),
+						s.Radius(5),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.Dynamic(func() s.Attr {
+							if timeSig.Get() == pt {
+								return s.Of(s.Background(a.accentSoft()), s.TextColor(a.accentColor()))
+							}
+							return s.Of(s.Background(colFlatFace), s.TextColor(colTextMuted), s.Hover(s.Background(colFlatHover), s.TextColor(colText)))
+						}),
+					).Label(pt).OnClick(func() {
+						timeSig.Set(pt)
+						timeInput.Set(pt)
+						if onTimeChanged != nil {
+							onTimeChanged()
+						}
+					}).Children(func() {
+						ui.Text(pt).Style(s.Font(colMonoFont), s.FontSize(10.5))
 					})
 				}
 			})

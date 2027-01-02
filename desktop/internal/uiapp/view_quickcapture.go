@@ -63,7 +63,10 @@ func (a *appModel) openQuickCaptureWindow() {
 
 	a.quickError.Set("")
 	if strings.TrimSpace(a.quickContent.Peek()) == "" {
-		a.quickDate.Set(time.Now().Format("2006-01-02"))
+		now := time.Now()
+		a.quickDate.Set(now.Format("2006-01-02"))
+		a.quickTime.Set(now.Format("15:04"))
+		a.quickTimeTouched = false
 		a.quickTasks.Set([]ai.DecomposedTask{})
 	}
 
@@ -203,6 +206,8 @@ func (a *appModel) submitQuickCapture() {
 		vis = "PRIVATE"
 	}
 	chosenDate := strings.TrimSpace(a.quickDate.Peek())
+	chosenTime := strings.TrimSpace(a.quickTime.Peek())
+	timeTouched := a.quickTimeTouched
 
 	a.quickSaving.Set(true)
 	a.quickError.Set("")
@@ -216,10 +221,9 @@ func (a *appModel) submitQuickCapture() {
 			Visibility: vis,
 			State:      "NORMAL",
 		}
-		if chosenDate != "" && chosenDate != time.Now().Format("2006-01-02") {
-			if d, parseErr := time.ParseInLocation("2006-01-02", chosenDate, time.Local); parseErr == nil {
-				now := time.Now()
-				ts := time.Date(d.Year(), d.Month(), d.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.Local)
+		today := time.Now().Format("2006-01-02")
+		if (chosenDate != "" && chosenDate != today) || timeTouched {
+			if ts, ok := combineDateAndTime(chosenDate, chosenTime, time.Now()); ok {
 				payload.CreateTime = ts.UTC().Format(time.RFC3339)
 			}
 		}
@@ -235,8 +239,11 @@ func (a *appModel) submitQuickCapture() {
 				a.quickError.Set(err.Error())
 				return
 			}
+			now := time.Now()
 			a.quickContent.Set("")
-			a.quickDate.Set(time.Now().Format("2006-01-02"))
+			a.quickDate.Set(now.Format("2006-01-02"))
+			a.quickTime.Set(now.Format("15:04"))
+			a.quickTimeTouched = false
 			a.quickAttachments.Set([]memos.Attachment{})
 			a.quickTagInput.Set("")
 			a.quickError.Set("")
@@ -320,7 +327,6 @@ func (a *appModel) publishDecomposedTasks() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
 		now := time.Now()
-		todayStr := now.Format("2006-01-02")
 
 		var createdNames []string
 		var firstErr error
@@ -330,11 +336,12 @@ func (a *appModel) publishDecomposedTasks() {
 				Visibility: vis,
 				State:      "NORMAL",
 			}
-			if t.Date != "" && t.Date != todayStr {
-				if d, err := time.ParseInLocation("2006-01-02", t.Date, time.Local); err == nil {
-					ts := time.Date(d.Year(), d.Month(), d.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.Local).Add(time.Duration(i) * time.Second)
-					payload.CreateTime = ts.UTC().Format(time.RFC3339)
-				}
+			taskDate := strings.TrimSpace(t.Date)
+			if taskDate == "" {
+				taskDate = now.Format("2006-01-02")
+			}
+			if ts, ok := combineDateAndTime(taskDate, t.EffectiveTime(), now); ok {
+				payload.CreateTime = ts.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339)
 			}
 			createdMemo, err := a.client.CreateMemo(ctx, payload)
 			if err != nil {
@@ -350,9 +357,12 @@ func (a *appModel) publishDecomposedTasks() {
 				a.quickError.Set(firstErr.Error())
 				return
 			}
+			n := time.Now()
 			a.quickContent.Set("")
 			a.quickTasks.Set([]ai.DecomposedTask{})
-			a.quickDate.Set(time.Now().Format("2006-01-02"))
+			a.quickDate.Set(n.Format("2006-01-02"))
+			a.quickTime.Set(n.Format("15:04"))
+			a.quickTimeTouched = false
 			a.quickAttachments.Set([]memos.Attachment{})
 			a.quickTagInput.Set("")
 			a.quickError.Set("")
@@ -420,19 +430,33 @@ func (a *appModel) quickCaptureView() {
 				return s.Padding(0, 6, 0, 12)
 			}),
 		).Children(func() {
+			quickPicker := func() {
+				a.datePickerView(
+					a.quickDate,
+					a.quickTime,
+					func(pickedDate string) {
+						if !a.quickTimeTouched && pickedDate != time.Now().Format("2006-01-02") {
+							a.quickTime.Set(ai.DefaultTaskTime)
+						}
+					},
+					func() { a.quickTimeTouched = true },
+					true,
+					s.Start,
+				)
+			}
 			if runtime.GOOS == "darwin" {
-				// macOS: traffic lights on LEFT, compact date picker next to them, dot-matrix Caca icon on FAR RIGHT.
-				a.datePickerView(a.quickDate, true, s.Start)
+				// macOS: traffic lights on LEFT, compact date+time picker next to them, dot-matrix Caca icon on FAR RIGHT.
+				quickPicker()
 				ui.Spacer()
 				if bmp := getLogoBitmap(); bmp != nil {
 					ui.Image(bmp).Style(s.Size(20, 20), s.Radius(5), s.Shrink(0))
 				}
 			} else {
-				// Windows: dot-matrix Caca icon on FAR LEFT, compact date picker next to it, close button on FAR RIGHT.
+				// Windows: dot-matrix Caca icon on FAR LEFT, compact date+time picker next to it, close button on FAR RIGHT.
 				if bmp := getLogoBitmap(); bmp != nil {
 					ui.Image(bmp).Style(s.Size(22, 22), s.Radius(5), s.Shrink(0))
 				}
-				a.datePickerView(a.quickDate, true, s.Start)
+				quickPicker()
 				ui.Spacer()
 				ui.ButtonBase().Style(
 					s.Size(26, 24),
@@ -493,7 +517,7 @@ func (a *appModel) quickCaptureView() {
 												s.Background(colFlatFace),
 												s.Shrink(0),
 											).Children(func() {
-												ui.Text(task.Date).Style(s.Font(colMonoFont), s.FontSize(10.5), s.TextColor(colTextMuted))
+												ui.Text(task.Date + " " + task.EffectiveTime()).Style(s.Font(colMonoFont), s.FontSize(10.5), s.TextColor(colTextMuted))
 											})
 											ui.Text(title).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(colText), s.SingleLine(true))
 											ui.Box().Style(

@@ -22,7 +22,7 @@ import app.caca.memos.data.TagStat
 import app.caca.memos.data.UpdateCache
 import app.caca.memos.data.UpdateResult
 import app.caca.memos.data.compareSemver
-import app.caca.memos.data.localDateToIsoTime
+import app.caca.memos.data.localDateTimeToIsoTime
 import app.caca.memos.data.parseIsoLocalDate
 import app.caca.memos.data.toggleStatusTagContent
 import kotlinx.coroutines.CoroutineScope
@@ -31,8 +31,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 enum class BottomTab { CALENDAR, TIMELINE, TASKS, ORGANIZE }
 
@@ -73,7 +75,7 @@ class CacaAppState(private val appContext: Context) {
 
     // Calendar state (3-state vertical gesture + per-month cache with background neighbor prefetch!)
     var calMonth by mutableStateOf(YearMonth.now())
-    var calSelectedDay by mutableStateOf<LocalDate?>(LocalDate.now())
+    var calSelectedDay by mutableStateOf(LocalDate.now())
     var calGestureMode by mutableStateOf(CalendarGestureMode.MONTH)
     var calDayCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     val monthMemosCache = mutableStateMapOf<YearMonth, Map<String, List<Memo>>>()
@@ -221,14 +223,19 @@ class CacaAppState(private val appContext: Context) {
 
     fun refreshAllData() {
         if (!loggedIn) return
-        // Invalidate cached neighbor months so moved/edited memos stay consistent, while keeping current month visible during refresh
-        val keepMonth = calMonth
-        val staleKeys = monthMemosCache.keys.filter { it != keepMonth }
+        // Invalidate cached non-active months so moved/edited memos stay consistent,
+        // while keeping both viewed month and selected-day month fresh!
+        val viewMonth = calMonth
+        val selMonth = YearMonth.from(calSelectedDay)
+        val staleKeys = monthMemosCache.keys.filter { it != viewMonth && it != selMonth }
         for (k in staleKeys) {
             monthMemosCache.remove(k)
         }
         scope.launch { loadStatsAndViews() }
-        scope.launch { loadCalendarMonth(keepMonth, force = true, prefetchNeighbors = true) }
+        scope.launch { loadCalendarMonth(viewMonth, force = true, prefetchNeighbors = true) }
+        if (selMonth != viewMonth) {
+            scope.launch { loadCalendarMonth(selMonth, force = true, prefetchNeighbors = false, silent = true) }
+        }
         scope.launch { loadTimeline(reset = true) }
         scope.launch { loadTasks() }
     }
@@ -261,10 +268,8 @@ class CacaAppState(private val appContext: Context) {
 
     fun switchCalendarMonth(target: YearMonth) {
         calMonth = target
-        // Do NOT auto-select day 1 when swiping to another month; clear selection to show whole month naturally
-        if (calSelectedDay != null && YearMonth.from(calSelectedDay) != target) {
-            calSelectedDay = null
-        }
+        // Mobile design: swiping months left/right ONLY browses the calendar grid;
+        // calSelectedDay (and the bottom memo list) stays unchanged until user taps a specific day!
         scope.launch { loadCalendarMonth(target, force = false, prefetchNeighbors = true) }
     }
 
@@ -275,29 +280,10 @@ class CacaAppState(private val appContext: Context) {
         scope.launch { loadCalendarMonth(calMonth, force = false, prefetchNeighbors = true) }
     }
 
-    fun onTapCalendarDay(date: LocalDate) {
-        if (YearMonth.from(date) != calMonth) {
-            calMonth = YearMonth.from(date)
-            calSelectedDay = date
-            scope.launch { loadCalendarMonth(calMonth, force = false, prefetchNeighbors = true) }
-            return
-        }
-        // Desktop parity: tapping the already-selected day in normal month mode toggles to Whole Month!
-        if (calGestureMode == CalendarGestureMode.MONTH && calSelectedDay == date) {
-            calSelectedDay = null
-        } else {
-            calSelectedDay = date
-        }
-    }
-
-    fun calendarVisibleMemos(month: YearMonth = calMonth): List<Memo> {
-        val byDay = monthMemosCache[month].orEmpty()
+    fun calendarVisibleMemos(): List<Memo> {
         val sel = calSelectedDay
-        return if (sel != null && YearMonth.from(sel) == month) {
-            byDay[sel.toString()].orEmpty()
-        } else {
-            byDay.values.flatten().sortedByDescending { it.effectiveTime }
-        }
+        val byDay = monthMemosCache[YearMonth.from(sel)].orEmpty()
+        return byDay[sel.toString()].orEmpty()
     }
 
     suspend fun loadCalendarMonth(
@@ -424,7 +410,7 @@ class CacaAppState(private val appContext: Context) {
         }
     }
 
-    fun openNewEditor(date: LocalDate = calSelectedDay ?: LocalDate.now()) {
+    fun openNewEditor(date: LocalDate = calSelectedDay) {
         editingMemo = null
         editorInitialDate = date
         editorOpen = true
@@ -439,27 +425,31 @@ class CacaAppState(private val appContext: Context) {
     suspend fun saveMemoFromEditor(
         content: String,
         date: LocalDate,
+        time: LocalTime,
+        timeExplicitlySet: Boolean,
         pinned: Boolean,
         attachments: List<Attachment>,
     ): Result<Memo> = runCatching {
         val editing = editingMemo
-        val isoTime = localDateToIsoTime(date)
+        val isoTime = localDateTimeToIsoTime(date, time)
         val saved = if (editing == null) {
-            val customDate = date != LocalDate.now()
+            val customDateTime = date != LocalDate.now() || timeExplicitlySet
             client.createMemo(
                 content = content,
                 visibility = "PRIVATE",
                 pinned = pinned,
-                createTime = if (customDate) isoTime else "",
+                createTime = if (customDateTime) isoTime else "",
                 attachments = attachments,
             )
         } else {
-            val dateChanged = editing.localDate() != date
+            val origDt = editing.localDateTime()
+            val dateChanged = origDt?.toLocalDate() != date
+            val timeChanged = origDt?.toLocalTime()?.truncatedTo(ChronoUnit.MINUTES) != time.truncatedTo(ChronoUnit.MINUTES)
             val updated = client.updateMemo(
                 memoName = editing.name,
                 content = content,
                 pinned = pinned,
-                createTime = if (dateChanged) isoTime else null,
+                createTime = if (dateChanged || timeChanged) isoTime else null,
             )
             if (attachments.map { it.name } != editing.attachments.map { it.name }) {
                 client.setMemoAttachments(editing.name, attachments)

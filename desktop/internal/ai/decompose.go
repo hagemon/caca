@@ -14,11 +14,37 @@ import (
 	"caca/internal/memos"
 )
 
+// DefaultTaskTime is the default deadline time (5:30 PM) when a task does not specify an explicit time.
+const DefaultTaskTime = "17:30"
+
 // DecomposedTask represents a single actionable todo memo parsed from free-form text.
 type DecomposedTask struct {
 	Date    string `json:"date"`              // YYYY-MM-DD
+	Time    string `json:"time,omitempty"`    // HH:mm (24h, defaults to "17:30")
 	Title   string `json:"title"`             // ultra-concise core action title (e.g. "提交专家考评表")
 	Content string `json:"content,omitempty"` // remaining details/recipient/notes (e.g. "交给综合部小张")
+}
+
+// EffectiveTime returns a valid 24-hour "HH:mm" string, falling back to DefaultTaskTime ("17:30").
+func (t DecomposedTask) EffectiveTime() string {
+	if norm, ok := NormalizeTime(t.Time); ok {
+		return norm
+	}
+	return DefaultTaskTime
+}
+
+// NormalizeTime parses common 24-hour clock strings ("9:30", "17:30", "17:30:00", "17：30") into "HH:mm".
+func NormalizeTime(raw string) (string, bool) {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, "：", ":"))
+	if s == "" {
+		return "", false
+	}
+	for _, layout := range []string{"15:04", "3:04", "15:04:05", "3:04:05"} {
+		if parsed, err := time.Parse(layout, s); err == nil {
+			return parsed.Format("15:04"), true
+		}
+	}
+	return "", false
 }
 
 // DisplayTitle returns the concise task title (falling back to the first line of Content if Title is empty).
@@ -86,8 +112,13 @@ func TestConnection(ctx context.Context, cfg memos.AIConfig) error {
 	return err
 }
 
-// DecomposeTasks calls the configured LLM to split raw quick-note text into dated todo tasks.
+// DecomposeTasks calls the configured LLM to split raw quick-note text into dated & timed todo tasks.
 func DecomposeTasks(ctx context.Context, cfg memos.AIConfig, inputText, baseDate, todoTag string) ([]DecomposedTask, error) {
+	return DecomposeTasksAt(ctx, cfg, inputText, baseDate, time.Now(), todoTag)
+}
+
+// DecomposeTasksAt is like DecomposeTasks with an explicit current local timestamp for deterministic prompt resolution.
+func DecomposeTasksAt(ctx context.Context, cfg memos.AIConfig, inputText, baseDate string, now time.Time, todoTag string) ([]DecomposedTask, error) {
 	if !cfg.IsReady() {
 		return nil, errors.New("未在客户端配置密钥")
 	}
@@ -95,29 +126,38 @@ func DecomposeTasks(ctx context.Context, cfg memos.AIConfig, inputText, baseDate
 	if inputText == "" {
 		return nil, errors.New("请先输入需要拆解的内容")
 	}
+	if now.IsZero() {
+		now = time.Now()
+	}
 	baseDate = strings.TrimSpace(baseDate)
 	if baseDate == "" {
-		baseDate = time.Now().Format("2006-01-02")
+		baseDate = now.Format("2006-01-02")
 	}
 	weekday := ""
 	if d, err := time.ParseInLocation("2006-01-02", baseDate, time.Local); err == nil {
 		weekday = d.Format("Monday")
 	}
+	currentDateTime := now.Format("2006-01-02 15:04")
+	currentWeekday := now.Format("Monday")
 
 	systemPrompt := fmt.Sprintf(`You are a concise task planner assistant for a personal Memos client.
-Reference date (base date): %s (%s).
+Current local date and time: %s (%s).
+Reference base date: %s (%s).
 
-Given the user's free-form note, extract and decompose it into concrete, independent actionable todo items, each assigned to the right calendar date (YYYY-MM-DD).
+Given the user's free-form note, extract and decompose it into concrete, independent actionable todo items, each assigned to the right calendar date (YYYY-MM-DD) and 24-hour time (HH:mm).
 Rules:
-1. Resolve relative dates ("今天/today", "明天/tomorrow", "后天", "周五/Friday", "下周一", "1月5日", etc.) strictly relative to the reference date %s.
-2. If a task has no specific date mentioned, assign it to %s.
-3. Split each task into two fields in the same language as the user's input:
-   - "title": Keep ONLY the most essential, ultra-concise core action (verb + core object, e.g., 4-10 Chinese characters or 2-5 English words). Strip out dates, recipients, departments, locations, and secondary details from "title".
+1. Resolve relative dates ("今天/today", "明天/tomorrow", "后天", "周五/Friday", "下周一", "1月5日", etc.) strictly relative to the reference base date %s and current time %s.
+2. Resolve explicit or relative times ("上午10点" -> "10:00", "下午3点半" -> "15:30", "中午12点前" -> "12:00", "两小时后" -> compute from %s, "今晚8点" -> "20:00", "下班前" -> "17:30", etc.) in 24-hour HH:mm format.
+3. If a task has no specific date mentioned, assign "date" to %s.
+4. If a task has no specific time mentioned, ALWAYS default "time" to "%s" (5:30 PM).
+5. Split each task into concise fields in the same language as the user's input:
+   - "title": Keep ONLY the most essential, ultra-concise core action (verb + core object, e.g., 4-10 Chinese characters or 2-5 English words). Strip out dates, times, recipients, departments, locations, and secondary details from "title".
    - "content": Put the remaining details (who to hand it to, department, location, requirements, notes, etc.) here. If there are no extra details beyond the title, set "content" to "".
-   Example: Input "1月5日前将专家考评表交给综合部小张" -> {"date":"YYYY-01-05","title":"提交专家考评表","content":"交给综合部小张"}
-4. Do NOT include any hashtags or #tags (not even "#%s") in "title" or "content"; the todo tag will be added automatically.
-5. Return ONLY a valid JSON array with no extra prose or explanation, formatted exactly as:
-[{"date":"YYYY-MM-DD","title":"...","content":"..."}]`, baseDate, weekday, baseDate, baseDate, todoTag)
+   Example: Input "1月5日下午3点前将专家考评表交给综合部小张" -> {"date":"YYYY-01-05","time":"15:00","title":"提交专家考评表","content":"交给综合部小张"}
+6. Do NOT include any hashtags or #tags (not even "#%s") in "title" or "content"; the todo tag will be added automatically.
+7. Return ONLY a valid JSON array with no extra prose or explanation, formatted exactly as:
+[{"date":"YYYY-MM-DD","time":"HH:mm","title":"...","content":"..."}]`,
+		currentDateTime, currentWeekday, baseDate, weekday, baseDate, currentDateTime, currentDateTime, baseDate, DefaultTaskTime, todoTag)
 
 	raw, err := chatComplete(ctx, cfg, systemPrompt, inputText)
 	if err != nil {
@@ -309,8 +349,10 @@ func parseDecomposedJSON(raw, fallbackDate string) ([]DecomposedTask, error) {
 		if _, err := time.ParseInLocation("2006-01-02", dateStr, time.Local); err != nil {
 			dateStr = fallbackDate
 		}
+		timeStr := item.EffectiveTime()
 		cleaned = append(cleaned, DecomposedTask{
 			Date:    dateStr,
+			Time:    timeStr,
 			Title:   title,
 			Content: detail,
 		})

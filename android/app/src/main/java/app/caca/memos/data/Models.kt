@@ -2,6 +2,8 @@ package app.caca.memos.data
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -57,6 +59,8 @@ data class Memo(
     val effectiveTime: String get() = displayTime.ifBlank { createTime }
 
     fun localDate(): LocalDate? = parseIsoLocalDate(effectiveTime)
+
+    fun localDateTime(): LocalDateTime? = parseIsoLocalDateTime(effectiveTime)
 
     fun dayKey(): String = localDate()?.toString().orEmpty()
 
@@ -167,6 +171,9 @@ fun parseIsoInstant(raw: String): Instant? {
 fun parseIsoLocalDate(raw: String): LocalDate? =
     parseIsoInstant(raw)?.atZone(ZONE)?.toLocalDate()
 
+fun parseIsoLocalDateTime(raw: String): LocalDateTime? =
+    parseIsoInstant(raw)?.atZone(ZONE)?.toLocalDateTime()
+
 fun formatLocalTime(raw: String): String {
     val z = parseIsoInstant(raw)?.atZone(ZONE) ?: return ""
     return z.format(FMT_HM)
@@ -191,14 +198,13 @@ fun formatCompactDate(raw: String): String {
     }
 }
 
+fun localDateTimeToIsoTime(date: LocalDate, time: LocalTime): String =
+    date.atTime(time).atZone(ZONE).toInstant().toString()
+
 fun localDateToIsoTime(date: LocalDate): String {
-    val nowTime = java.time.LocalTime.now(ZONE)
-    val zdt = if (date == LocalDate.now(ZONE)) {
-        date.atTime(nowTime).atZone(ZONE)
-    } else {
-        date.atTime(12, 0).atZone(ZONE)
-    }
-    return zdt.toInstant().toString()
+    val nowTime = LocalTime.now(ZONE)
+    val t = if (date == LocalDate.now(ZONE)) nowTime else LocalTime.of(17, 30)
+    return localDateTimeToIsoTime(date, t)
 }
 
 fun sanitizeTag(raw: String): String =
