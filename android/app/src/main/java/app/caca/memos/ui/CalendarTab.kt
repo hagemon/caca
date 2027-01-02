@@ -1,16 +1,12 @@
 package app.caca.memos.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.rememberScrollableState
-import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -36,10 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -49,7 +46,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,7 +62,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private const val MONTH_PAGER_BASE = 1200
+private const val MONTH_PAGER_COUNT = 2401
 
 private data class CalCell(val date: LocalDate, val inCurrentMonth: Boolean)
 
@@ -79,6 +84,7 @@ private fun buildMonthGrid(ym: YearMonth): List<CalCell> {
     }
 }
 
+// Stage 1 = EXPANDED (2f), Stage 2 = MONTH (1f), Stage 3 = WEEK (0f)
 private fun modeToProgress(mode: CalendarGestureMode): Float = when (mode) {
     CalendarGestureMode.WEEK -> 0f
     CalendarGestureMode.MONTH -> 1f
@@ -91,16 +97,29 @@ private fun progressToMode(p: Float): CalendarGestureMode = when (p.roundToInt()
     else -> CalendarGestureMode.MONTH
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CalendarTab(state: CacaAppState) {
     val p = LocalSunbeam.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
-    val ym = state.calMonth
-    val cells = remember(ym) { buildMonthGrid(ym) }
-    val rows = remember(cells) { cells.chunked(7) }
+    val baseMonth = remember { YearMonth.now() }
+
+    val initialPage = remember {
+        (MONTH_PAGER_BASE + ChronoUnit.MONTHS.between(baseMonth, state.calMonth).toInt())
+            .coerceIn(0, MONTH_PAGER_COUNT - 1)
+    }
+    val monthPagerState = rememberPagerState(initialPage = initialPage, pageCount = { MONTH_PAGER_COUNT })
+
+    // Sync HorizontalPager settled month -> CacaAppState (fetches memos for that month)
+    LaunchedEffect(monthPagerState.settledPage) {
+        val targetYm = baseMonth.plusMonths((monthPagerState.settledPage - MONTH_PAGER_BASE).toLong())
+        if (state.calMonth != targetYm) {
+            state.switchCalendarMonth(targetYm)
+        }
+    }
+
+    val displayedMonth = baseMonth.plusMonths((monthPagerState.currentPage - MONTH_PAGER_BASE).toLong())
     val selectedDay = state.calSelectedDay
     val visibleMemos = state.calendarVisibleMemos()
     val weekdays = remember(state.language) {
@@ -108,72 +127,85 @@ fun CalendarTab(state: CacaAppState) {
         else listOf("一", "二", "三", "四", "五", "六", "日")
     }
 
-    val anchorDay = selectedDay ?: today
-    val selectedRowIdx = remember(rows, anchorDay) {
-        rows.indexOfFirst { row -> row.any { it.date == anchorDay } }.coerceAtLeast(0)
-    }
-
-    // Continuous 3-state progress: 0f = WEEK, 1f = MONTH, 2f = EXPANDED
+    // Continuous 3-stage progress: 2f = Stage 1 (Expanded), 1f = Stage 2 (Month), 0f = Stage 3 (Week)
     val progress = remember { Animatable(modeToProgress(state.calGestureMode)) }
     val listState = rememberLazyListState()
-    var hDragAccum by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(state.calGestureMode) {
-        val target = modeToProgress(state.calGestureMode)
-        if (kotlin.math.abs(progress.value - target) > 0.01f && !progress.isRunning) {
-            progress.animateTo(target, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
+    fun animateToStage(targetStage: Int) {
+        val clamped = targetStage.coerceIn(0, 2)
+        state.calGestureMode = progressToMode(clamped.toFloat())
+        scope.launch {
+            progress.animateTo(
+                targetValue = clamped.toFloat(),
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+            )
         }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val totalHeight = maxHeight
         val compactRowH = 44.dp
-        val rowCount = rows.size
-        // Reserve top header + weekdays + drag handle + subtle bottom peek so expanded calendar fits seamlessly
-        val expandedRowH = remember(totalHeight, rowCount) {
-            val usable = (totalHeight - 178.dp).coerceAtLeast(320.dp)
-            (usable / rowCount).coerceIn(72.dp, 128.dp)
-        }
-        val stepPx = with(density) { (compactRowH * (rowCount - 1)).toPx().coerceAtLeast(220f) }
+        val stepPx = with(density) { 180.dp.toPx() }
+        val triggerThresholdPx = with(density) { 16.dp.toPx() }
+        val latestStepPx by rememberUpdatedState(stepPx)
 
-        fun snapToNearest(velocityY: Float) {
-            val cur = progress.value
-            val target = when {
-                velocityY < -550f -> (kotlin.math.ceil(cur.toDouble()).toFloat() - 1f).coerceIn(0f, 2f)
-                velocityY > 550f -> (kotlin.math.floor(cur.toDouble()).toFloat() + 1f).coerceIn(0f, 2f)
-                else -> cur.roundToInt().coerceIn(0, 2).toFloat()
-            }
-            state.calGestureMode = progressToMode(target)
-            scope.launch {
-                progress.animateTo(
-                    targetValue = target,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                )
+        // Shared tracking for list-driven vertical swipe so even a light swipe commits cleanly to next stage!
+        val listDragTracker = remember {
+            object {
+                var active = false
+                var startStage = 1
+                var netDy = 0f
+
+                fun beginIfNeeded(currentProgress: Float) {
+                    if (!active) {
+                        active = true
+                        startStage = currentProgress.roundToInt().coerceIn(0, 2)
+                        netDy = 0f
+                    }
+                }
+
+                fun settle(velocityY: Float) {
+                    if (!active) return
+                    val s = startStage
+                    val dy = netDy
+                    active = false
+                    netDy = 0f
+                    val target = when {
+                        dy < -triggerThresholdPx || velocityY < -140f -> (s - 1).coerceIn(0, 2)
+                        dy > triggerThresholdPx || velocityY > 140f -> (s + 1).coerceIn(0, 2)
+                        else -> progress.value.roundToInt().coerceIn(0, 2)
+                    }
+                    animateToStage(target)
+                }
             }
         }
 
-        // Whole-page NestedScrollConnection:
-        // - Swipe UP anywhere: collapses EXPANDED -> MONTH -> WEEK first, then scrolls memo list.
-        // - Swipe DOWN anywhere: scrolls memo list to top first, then expands WEEK -> MONTH -> EXPANDED (no refresh spinner!).
+        // Whole-page NestedScrollConnection for the memo list below the calendar (NO PullToRefreshBox!)
         val nestedScrollConn = remember(stepPx) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     val dy = available.y
-                    if (dy == 0f) return Offset.Zero
+                    if (dy == 0f || source != NestedScrollSource.UserInput) return Offset.Zero
                     val cur = progress.value
 
-                    // Swiping UP: collapse calendar toward WEEK (0f) before scrolling list
+                    // Swiping UP while not yet at Stage 3 (WEEK): smoothly transition 2 -> 1 -> 0
                     if (dy < 0f && cur > 0f) {
-                        val next = (cur + dy / stepPx).coerceIn(0f, 2f)
+                        listDragTracker.beginIfNeeded(cur)
+                        listDragTracker.netDy += dy
+                        val minStage = (listDragTracker.startStage - 1).coerceAtLeast(0).toFloat()
+                        val next = (cur + dy / stepPx).coerceIn(minStage, 2f)
                         val consumedY = (next - cur) * stepPx
                         scope.launch { progress.snapTo(next) }
                         return Offset(0f, consumedY)
                     }
 
-                    // Swiping DOWN when list is already at top: expand calendar toward EXPANDED (2f)
+                    // Swiping DOWN when list is at top while not yet at Stage 1 (EXPANDED): smoothly transition 0 -> 1 -> 2
                     val atListTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
                     if (dy > 0f && atListTop && cur < 2f) {
-                        val next = (cur + dy / stepPx).coerceIn(0f, 2f)
+                        listDragTracker.beginIfNeeded(cur)
+                        listDragTracker.netDy += dy
+                        val maxStage = (listDragTracker.startStage + 1).coerceAtMost(2).toFloat()
+                        val next = (cur + dy / stepPx).coerceIn(0f, maxStage)
                         val consumedY = (next - cur) * stepPx
                         scope.launch { progress.snapTo(next) }
                         return Offset(0f, consumedY)
@@ -186,11 +218,15 @@ fun CalendarTab(state: CacaAppState) {
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
+                    if (source != NestedScrollSource.UserInput) return Offset.Zero
                     val dy = available.y
                     val cur = progress.value
-                    // Unconsumed downward drag after list reaches top seamlessly expands calendar!
+                    // List reached top mid-drag -> seamlessly continue expanding calendar!
                     if (dy > 0f && cur < 2f) {
-                        val next = (cur + dy / stepPx).coerceIn(0f, 2f)
+                        listDragTracker.beginIfNeeded(cur)
+                        listDragTracker.netDy += dy
+                        val maxStage = (listDragTracker.startStage + 1).coerceAtMost(2).toFloat()
+                        val next = (cur + dy / stepPx).coerceIn(0f, maxStage)
                         val consumedY = (next - cur) * stepPx
                         scope.launch { progress.snapTo(next) }
                         return Offset(0f, consumedY)
@@ -199,75 +235,93 @@ fun CalendarTab(state: CacaAppState) {
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    val cur = progress.value
-                    val atListTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-                    // If currently between states or swiping across calendar states, snap cleanly and consume fling
-                    if (cur > 0.01f && cur < 1.99f) {
-                        snapToNearest(available.y)
-                        return available
-                    }
-                    if (cur >= 1.99f && available.y < -300f) {
-                        snapToNearest(available.y)
-                        return available
-                    }
-                    if (cur <= 0.01f && atListTop && available.y > 300f) {
-                        snapToNearest(available.y)
+                    if (listDragTracker.active) {
+                        listDragTracker.settle(available.y)
                         return available
                     }
                     return Velocity.Zero
                 }
 
                 override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                    val cur = progress.value
-                    if (cur > 0.01f && cur < 1.99f) {
-                        snapToNearest(available.y)
+                    if (listDragTracker.active) {
+                        listDragTracker.settle(available.y)
                     }
                     return Velocity.Zero
                 }
             }
         }
 
-        // Scrollable state for the calendar header/grid/empty areas so dragging vertically on ANY part of the
-        // calendar drives the same NestedScrollConnection (and prevents accidental taps on dates during drags!).
-        val calendarDragState = rememberScrollableState { delta ->
-            val cur = progress.value
-            val next = (cur + delta / stepPx).coerceIn(0f, 2f)
-            val consumed = (next - cur) * stepPx
-            scope.launch { progress.snapTo(next) }
-            consumed
-        }
-
         val pVal = progress.value
         val weekToMonth = pVal.coerceIn(0f, 1f)
         val monthToExpanded = (pVal - 1f).coerceIn(0f, 1f)
         val dotAlpha = (1f - monthToExpanded * 2.6f).coerceIn(0f, 1f)
-        val pillAlpha = ((monthToExpanded - 0.18f) / 0.65f).coerceIn(0f, 1f)
+        val pillAlpha = ((monthToExpanded - 0.15f) / 0.65f).coerceIn(0f, 1f)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(nestedScrollConn),
         ) {
-            // Unified Calendar Sheet extending seamlessly behind the system status bar
+            // Unified Calendar Sheet (works for vertical swipe anywhere on the calendar AND horizontal month pager!)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
                     .background(p.card)
-                    .scrollable(
-                        state = calendarDragState,
-                        orientation = Orientation.Vertical,
-                    )
-                    .pointerInput(ym) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { hDragAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount -> hDragAccum += dragAmount },
-                            onDragEnd = {
-                                if (hDragAccum < -80f) state.switchCalendarMonth(ym.plusMonths(1))
-                                else if (hDragAccum > 80f) state.switchCalendarMonth(ym.minusMonths(1))
-                                hDragAccum = 0f
-                            },
-                        )
+                    // Intercept vertical swipes at Initial pass BEFORE child day clickable / HorizontalPager
+                    // so vertical dragging works reliably in Stage 1, 2, AND 3 and NEVER accidentally selects a day!
+                    .pointerInput(Unit) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val tracker = VelocityTracker()
+                            tracker.addPosition(down.uptimeMillis, down.position)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var lockedVertical = false
+                            var lockedHorizontal = false
+                            var startStage = progress.value.roundToInt().coerceIn(0, 2)
+
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (lockedVertical) {
+                                        change.consume()
+                                        val velY = tracker.calculateVelocity().y
+                                        val target = when {
+                                            totalDy < -triggerThresholdPx || velY < -140f -> (startStage - 1).coerceIn(0, 2)
+                                            totalDy > triggerThresholdPx || velY > 140f -> (startStage + 1).coerceIn(0, 2)
+                                            else -> progress.value.roundToInt().coerceIn(0, 2)
+                                        }
+                                        animateToStage(target)
+                                    }
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                tracker.addPosition(change.uptimeMillis, change.position)
+
+                                if (!lockedVertical && !lockedHorizontal) {
+                                    if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.15f) {
+                                        lockedVertical = true
+                                        startStage = progress.value.roundToInt().coerceIn(0, 2)
+                                    } else if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.15f) {
+                                        lockedHorizontal = true
+                                    }
+                                }
+
+                                if (lockedVertical) {
+                                    // Consume so child clickable & HorizontalPager ignore vertical drag completely
+                                    change.consume()
+                                    val minStage = (startStage - 1).coerceAtLeast(0).toFloat()
+                                    val maxStage = (startStage + 1).coerceAtMost(2).toFloat()
+                                    val next = (startStage + totalDy / latestStepPx).coerceIn(minStage, maxStage)
+                                    scope.launch { progress.snapTo(next) }
+                                }
+                            }
+                        }
                     },
             ) {
                 // Top Month Bar
@@ -281,15 +335,18 @@ fun CalendarTab(state: CacaAppState) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { state.jumpCalendarToday() }
+                            .clickable {
+                                state.jumpCalendarToday()
+                                scope.launch { monthPagerState.animateScrollToPage(MONTH_PAGER_BASE) }
+                            }
                             .padding(vertical = 4.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         Text(
                             text = if (state.language == "en") {
-                                ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
+                                displayedMonth.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
                             } else {
-                                "${ym.monthValue}月"
+                                "${displayedMonth.monthValue}月"
                             },
                             fontSize = 21.sp,
                             fontWeight = FontWeight.Bold,
@@ -297,17 +354,31 @@ fun CalendarTab(state: CacaAppState) {
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (state.language == "en") "${ym.year}" else "${ym.year}年",
+                            text = if (state.language == "en") "${displayedMonth.year}" else "${displayedMonth.year}年",
                             fontSize = 12.5.sp,
                             color = p.textFaint,
                             modifier = Modifier.padding(bottom = 2.dp),
                         )
                     }
                     Spacer(Modifier.width(4.dp))
-                    IconButton(onClick = { state.switchCalendarMonth(ym.minusMonths(1)) }, modifier = Modifier.size(30.dp)) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                monthPagerState.animateScrollToPage((monthPagerState.currentPage - 1).coerceAtLeast(0))
+                            }
+                        },
+                        modifier = Modifier.size(30.dp),
+                    ) {
                         Icon(CacaIcons.ChevronLeft, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(16.dp))
                     }
-                    IconButton(onClick = { state.switchCalendarMonth(ym.plusMonths(1)) }, modifier = Modifier.size(30.dp)) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                monthPagerState.animateScrollToPage((monthPagerState.currentPage + 1).coerceAtMost(MONTH_PAGER_COUNT - 1))
+                            }
+                        },
+                        modifier = Modifier.size(30.dp),
+                    ) {
                         Icon(CacaIcons.ChevronRight, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(16.dp))
                     }
                     Spacer(Modifier.weight(1f))
@@ -341,135 +412,183 @@ fun CalendarTab(state: CacaAppState) {
                     }
                 }
 
-                // Continuously Morphing Calendar Grid (WEEK <-> MONTH <-> EXPANDED)
-                Column(
+                // Horizontally Scrollable Month Pager (smooth sliding animation when switching months!)
+                val currentMonthRowCount = remember(displayedMonth) {
+                    val firstDay = displayedMonth.atDay(1)
+                    val leading = firstDay.dayOfWeek.value - 1
+                    if (leading + displayedMonth.lengthOfMonth() > 35) 6 else 5
+                }
+                val animatedRowCount by animateFloatAsState(
+                    targetValue = currentMonthRowCount.toFloat(),
+                    animationSpec = spring(dampingRatio = 0.9f, stiffness = 380f),
+                    label = "calMonthRows",
+                )
+                val targetExpandedRowH = ((totalHeight - 178.dp).coerceAtLeast(320.dp) / animatedRowCount).coerceIn(72.dp, 128.dp)
+                val visibleRows = 1f + (animatedRowCount - 1f) * weekToMonth
+                val pagerHeight = lerp(compactRowH, targetExpandedRowH, monthToExpanded) * visibleRows
+
+                HorizontalPager(
+                    state = monthPagerState,
+                    beyondViewportPageCount = 1,
+                    verticalAlignment = Alignment.Top,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp),
-                ) {
-                    rows.forEachIndexed { rowIdx, week ->
-                        val isSelectedRow = rowIdx == selectedRowIdx
-                        val rowHeight = if (isSelectedRow) {
-                            lerp(compactRowH, expandedRowH, monthToExpanded)
-                        } else if (pVal <= 1f) {
-                            compactRowH * weekToMonth
-                        } else {
-                            lerp(compactRowH, expandedRowH, monthToExpanded)
-                        }
-                        val rowAlpha = if (isSelectedRow) 1f else weekToMonth
+                        .height(pagerHeight),
+                ) { pageIdx ->
+                    val pageYm = baseMonth.plusMonths((pageIdx - MONTH_PAGER_BASE).toLong())
+                    val pageCells = remember(pageYm) { buildMonthGrid(pageYm) }
+                    val pageRows = remember(pageCells) { pageCells.chunked(7) }
+                    val pageRowCount = pageRows.size
+                    val pageExpandedRowH = remember(totalHeight, pageRowCount) {
+                        val usable = (totalHeight - 178.dp).coerceAtLeast(320.dp)
+                        (usable / pageRowCount).coerceIn(72.dp, 128.dp)
+                    }
 
-                        if (rowHeight > 0.5.dp) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(rowHeight)
-                                    .alpha(rowAlpha),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                for (cell in week) {
-                                    val key = cell.date.toString()
-                                    val dayMemos = if (cell.inCurrentMonth) state.monthMemosByDay[key].orEmpty() else emptyList()
-                                    val hasMemo = (state.calDayCounts[key] ?: 0) > 0 || dayMemos.isNotEmpty()
-                                    val isToday = cell.date == today
-                                    val isSelected = cell.date == selectedDay
+                    val anchorDay = when {
+                        selectedDay != null && YearMonth.from(selectedDay) == pageYm -> selectedDay
+                        YearMonth.from(today) == pageYm -> today
+                        else -> pageYm.atDay(1)
+                    }
+                    val selectedRowIdx = remember(pageRows, anchorDay) {
+                        pageRows.indexOfFirst { row -> row.any { it.date == anchorDay } }.coerceAtLeast(0)
+                    }
 
-                                    val cellBg = when {
-                                        monthToExpanded > 0.5f -> Color.Transparent
-                                        isSelected -> p.accent.copy(alpha = 1f - monthToExpanded)
-                                        isToday -> p.accentSoft.copy(alpha = 1f - monthToExpanded)
-                                        else -> Color.Transparent
-                                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                    ) {
+                        pageRows.forEachIndexed { rowIdx, week ->
+                            val isSelectedRow = rowIdx == selectedRowIdx
+                            val rowHeight = if (isSelectedRow) {
+                                lerp(compactRowH, pageExpandedRowH, monthToExpanded)
+                            } else if (pVal <= 1f) {
+                                compactRowH * weekToMonth
+                            } else {
+                                lerp(compactRowH, pageExpandedRowH, monthToExpanded)
+                            }
+                            val rowAlpha = if (isSelectedRow) 1f else weekToMonth
 
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(cellBg)
-                                            .combinedClickable(
-                                                onClick = { state.onTapCalendarDay(cell.date) },
-                                                onLongClick = { state.openNewEditor(cell.date) },
-                                            )
-                                            .padding(top = lerp(5.dp, 3.dp, monthToExpanded), start = 2.dp, end = 2.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        // Date number badge (clean pill in expanded state, unified cell in compact state)
-                                        Box(
-                                            modifier = Modifier
-                                                .size(width = 28.dp, height = 24.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    when {
-                                                        monthToExpanded <= 0.1f -> Color.Transparent
-                                                        isSelected -> p.accent.copy(alpha = monthToExpanded)
-                                                        isToday -> p.accentSoft.copy(alpha = monthToExpanded)
-                                                        else -> Color.Transparent
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "${cell.date.dayOfMonth}",
-                                                fontSize = lerp(15f, 13f, monthToExpanded).sp,
-                                                fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = when {
-                                                    !cell.inCurrentMonth -> p.textFaint.copy(alpha = 0.32f)
-                                                    isSelected -> p.accentFg
-                                                    isToday -> p.accentInk
-                                                    else -> p.text
-                                                },
-                                            )
+                            if (rowHeight > 0.5.dp) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(rowHeight)
+                                        .alpha(rowAlpha),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    for (cell in week) {
+                                        val key = cell.date.toString()
+                                        val dayMemos = if (cell.inCurrentMonth) state.monthMemosByDay[key].orEmpty() else emptyList()
+                                        val hasMemo = (state.calDayCounts[key] ?: 0) > 0 || dayMemos.isNotEmpty()
+                                        val isToday = cell.date == today
+                                        val isSelected = cell.date == selectedDay
+
+                                        // Preserve soft alpha (multiply, NEVER overwrite with 1f!) so Today is never a solid green block!
+                                        val compactFade = 1f - monthToExpanded
+                                        val cellBg = when {
+                                            monthToExpanded > 0.5f -> Color.Transparent
+                                            isSelected -> p.accent.copy(alpha = p.accent.alpha * compactFade)
+                                            isToday -> p.accentSoft.copy(alpha = p.accentSoft.alpha * compactFade)
+                                            else -> Color.Transparent
+                                        }
+                                        val badgeBg = when {
+                                            monthToExpanded <= 0.1f -> Color.Transparent
+                                            isSelected -> p.accent.copy(alpha = p.accent.alpha * monthToExpanded)
+                                            isToday -> p.accentSoft.copy(alpha = p.accentSoft.alpha * monthToExpanded)
+                                            else -> Color.Transparent
                                         }
 
-                                        // Compact memo dot (fades out smoothly during expansion)
-                                        if (dotAlpha > 0.02f) {
-                                            Spacer(Modifier.height(2.dp))
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(cellBg)
+                                                .clickable {
+                                                    val targetYm = YearMonth.from(cell.date)
+                                                    state.calSelectedDay = cell.date
+                                                    if (targetYm != state.calMonth) {
+                                                        val destPage = (MONTH_PAGER_BASE + ChronoUnit.MONTHS.between(baseMonth, targetYm).toInt())
+                                                            .coerceIn(0, MONTH_PAGER_COUNT - 1)
+                                                        scope.launch { monthPagerState.animateScrollToPage(destPage) }
+                                                    }
+                                                    // Tapping any day in Stage 1 (Expanded) or Stage 2 (Month) smoothly transitions straight to Stage 3 (Week)!
+                                                    if (progress.value > 0.05f) {
+                                                        animateToStage(0)
+                                                    }
+                                                }
+                                                .padding(top = lerp(5.dp, 3.dp, monthToExpanded), start = 2.dp, end = 2.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(4.5.dp)
-                                                    .alpha(dotAlpha)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        when {
-                                                            !hasMemo || !cell.inCurrentMonth -> Color.Transparent
-                                                            isSelected -> p.accentFg.copy(alpha = 0.88f)
-                                                            else -> p.accent.copy(alpha = 0.85f)
-                                                        },
-                                                    ),
-                                            )
-                                        }
-
-                                        // Expanded inline memo title pills (fade in smoothly during expansion)
-                                        if (pillAlpha > 0.02f && dayMemos.isNotEmpty()) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(top = 2.dp)
-                                                    .alpha(pillAlpha),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                    .size(width = 28.dp, height = 24.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(badgeBg),
+                                                contentAlignment = Alignment.Center,
                                             ) {
-                                                for (m in dayMemos.take(3)) {
-                                                    val (bg, fg) = when {
-                                                        m.isTodo() -> p.todoBg to p.todo
-                                                        m.isDone() -> p.doneBg to p.done
-                                                        m.pinned -> p.accentSoft to p.accentInk
-                                                        else -> p.flat to p.text
-                                                    }
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clip(RoundedCornerShape(4.dp))
-                                                            .background(bg)
-                                                            .padding(horizontal = 3.dp, vertical = 1.5.dp),
-                                                    ) {
-                                                        Text(
-                                                            text = m.shortPillTitle(),
-                                                            fontSize = 9.5.sp,
-                                                            lineHeight = 12.sp,
-                                                            color = fg,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
+                                                Text(
+                                                    text = "${cell.date.dayOfMonth}",
+                                                    fontSize = lerp(15f, 13f, monthToExpanded).sp,
+                                                    fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = when {
+                                                        !cell.inCurrentMonth -> p.textFaint.copy(alpha = 0.32f)
+                                                        isSelected -> p.accentFg
+                                                        isToday -> p.accentInk
+                                                        else -> p.text
+                                                    },
+                                                )
+                                            }
+
+                                            if (dotAlpha > 0.02f) {
+                                                Spacer(Modifier.height(2.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(4.5.dp)
+                                                        .alpha(dotAlpha)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            when {
+                                                                !hasMemo || !cell.inCurrentMonth -> Color.Transparent
+                                                                isSelected -> p.accentFg.copy(alpha = 0.88f)
+                                                                else -> p.accent.copy(alpha = 0.85f)
+                                                            },
+                                                        ),
+                                                )
+                                            }
+
+                                            if (pillAlpha > 0.02f && dayMemos.isNotEmpty()) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 2.dp)
+                                                        .alpha(pillAlpha),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    for (m in dayMemos.take(3)) {
+                                                        val (bg, fg) = when {
+                                                            m.isTodo() -> p.todoBg to p.todo
+                                                            m.isDone() -> p.doneBg to p.done
+                                                            m.pinned -> p.accentSoft to p.accentInk
+                                                            else -> p.flat to p.text
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(4.dp))
+                                                                .background(bg)
+                                                                .padding(horizontal = 3.dp, vertical = 1.5.dp),
+                                                        ) {
+                                                            Text(
+                                                                text = m.shortPillTitle(),
+                                                                fontSize = 9.5.sp,
+                                                                lineHeight = 12.sp,
+                                                                color = fg,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -481,7 +600,7 @@ fun CalendarTab(state: CacaAppState) {
                     }
                 }
 
-                // Minimal gesture handle pill
+                // Minimal drag indicator pill
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -498,9 +617,7 @@ fun CalendarTab(state: CacaAppState) {
                 }
             }
 
-            // Memo List Below Calendar — NO PullToRefreshBox!
-            // Dragging down at the top smoothly transitions WEEK -> MONTH -> EXPANDED;
-            // dragging up smoothly transitions EXPANDED -> MONTH -> WEEK -> scrolls list!
+            // Memo List Below Calendar
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -519,7 +636,7 @@ fun CalendarTab(state: CacaAppState) {
                     ) {
                         Text(
                             text = if (selectedDay == null) {
-                                state.tr("cal.monthLabel", ym.monthValue)
+                                state.tr("cal.monthLabel", displayedMonth.monthValue)
                             } else {
                                 state.tr("cal.dayLabel", selectedDay.monthValue, selectedDay.dayOfMonth)
                             },

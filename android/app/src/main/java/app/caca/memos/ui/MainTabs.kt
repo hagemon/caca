@@ -4,23 +4,29 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -269,8 +275,6 @@ fun TasksTab(state: CacaAppState) {
         }
     }
 
-    val isTodo = pagerState.currentPage == 0
-
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         // Clean Top Bar — NO AI button
         Row(
@@ -295,27 +299,43 @@ fun TasksTab(state: CacaAppState) {
             }
         }
 
-        // Segmented Todo / Done Switch synced with HorizontalPager
-        Row(
+        // Animated Sliding Segmented Todo / Done Switch synced in real time with HorizontalPager
+        val slideFrac = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+        BoxWithConstraints(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
+                .width(220.dp)
+                .height(36.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .background(p.flat)
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            TaskSegmentPill(
-                label = "${state.tr("tasks.todo")} ${state.todoMemos.size}",
-                dotColor = p.todo,
-                selected = isTodo,
-                onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+            val slotW = maxWidth / 2
+            // Sliding thumb tracks both swipe gestures and tap animations continuously
+            Box(
+                modifier = Modifier
+                    .offset(x = slotW * slideFrac)
+                    .width(slotW)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(p.thumb),
             )
-            TaskSegmentPill(
-                label = "${state.tr("tasks.done")} ${state.doneMemos.size}",
-                dotColor = p.done,
-                selected = !isTodo,
-                onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-            )
+            Row(modifier = Modifier.fillMaxSize()) {
+                TaskSegmentLabel(
+                    label = "${state.tr("tasks.todo")} ${state.todoMemos.size}",
+                    dotColor = p.todo,
+                    selected = slideFrac < 0.5f,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                )
+                TaskSegmentLabel(
+                    label = "${state.tr("tasks.done")} ${state.doneMemos.size}",
+                    dotColor = p.done,
+                    selected = slideFrac >= 0.5f,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                )
+            }
         }
 
         HorizontalPager(
@@ -384,23 +404,37 @@ fun TasksTab(state: CacaAppState) {
 }
 
 @Composable
-private fun TaskSegmentPill(label: String, dotColor: Color, selected: Boolean, onClick: () -> Unit) {
+private fun TaskSegmentLabel(
+    label: String,
+    dotColor: Color,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val p = LocalSunbeam.current
+    val textColor by animateColorAsState(
+        targetValue = if (selected) p.text else p.textMuted,
+        animationSpec = tween(durationMillis = 160),
+        label = "segLabelColor",
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) p.thumb else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 6.dp),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
         Text(
             text = label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) p.text else p.textMuted,
+            color = textColor,
+            maxLines = 1,
         )
     }
 }
