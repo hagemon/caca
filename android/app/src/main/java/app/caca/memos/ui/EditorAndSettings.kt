@@ -1049,7 +1049,7 @@ fun SettingsScreen(state: CacaAppState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Image(
-                        painter = painterResource(id = R.mipmap.ic_launcher),
+                        painter = painterResource(id = R.drawable.caca_logo),
                         contentDescription = "Caca",
                         modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)),
                     )

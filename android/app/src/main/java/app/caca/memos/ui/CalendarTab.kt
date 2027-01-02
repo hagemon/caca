@@ -41,7 +41,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -484,18 +487,11 @@ fun CalendarTab(state: CacaAppState) {
                                         val isToday = cell.date == today
                                         val isSelected = cell.date == selectedDay
 
-                                        // Preserve soft alpha (multiply, NEVER overwrite with 1f!) so Today is never a solid green block!
-                                        val compactFade = 1f - monthToExpanded
-                                        val cellBg = when {
-                                            monthToExpanded > 0.5f -> Color.Transparent
-                                            isSelected -> p.accent.copy(alpha = p.accent.alpha * compactFade)
-                                            isToday -> p.accentSoft.copy(alpha = p.accentSoft.alpha * compactFade)
-                                            else -> Color.Transparent
-                                        }
-                                        val badgeBg = when {
-                                            monthToExpanded <= 0.1f -> Color.Transparent
-                                            isSelected -> p.accent.copy(alpha = p.accent.alpha * monthToExpanded)
-                                            isToday -> p.accentSoft.copy(alpha = p.accentSoft.alpha * monthToExpanded)
+                                        // Single morphing highlight rect: smoothly interpolates size, position, and corner radius
+                                        // from full cell (Stage 2/3) <-> compact 28x24 date badge (Stage 1) with zero discontinuity.
+                                        val highlightColor = when {
+                                            isSelected -> p.accent
+                                            isToday -> p.accentSoft
                                             else -> Color.Transparent
                                         }
 
@@ -504,7 +500,24 @@ fun CalendarTab(state: CacaAppState) {
                                                 .weight(1f)
                                                 .fillMaxSize()
                                                 .clip(RoundedCornerShape(11.dp))
-                                                .background(cellBg)
+                                                .drawBehind {
+                                                    if (highlightColor != Color.Transparent) {
+                                                        val targetW = 28.dp.toPx()
+                                                        val targetH = 24.dp.toPx()
+                                                        val compactH = compactRowH.toPx()
+                                                        val rectW = lerp(size.width, targetW, monthToExpanded)
+                                                        val rectH = lerp(compactH, targetH, monthToExpanded).coerceAtMost(size.height)
+                                                        val rectX = (size.width - rectW) * 0.5f
+                                                        val rectY = lerp(0f, 3.dp.toPx(), monthToExpanded)
+                                                        val radius = lerp(11.dp.toPx(), 8.dp.toPx(), monthToExpanded)
+                                                        drawRoundRect(
+                                                            color = highlightColor,
+                                                            topLeft = Offset(rectX, rectY),
+                                                            size = Size(rectW, rectH),
+                                                            cornerRadius = CornerRadius(radius, radius),
+                                                        )
+                                                    }
+                                                }
                                                 .clickable {
                                                     val targetYm = YearMonth.from(cell.date)
                                                     state.calSelectedDay = cell.date
@@ -522,10 +535,7 @@ fun CalendarTab(state: CacaAppState) {
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                         ) {
                                             Box(
-                                                modifier = Modifier
-                                                    .size(width = 28.dp, height = 24.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(badgeBg),
+                                                modifier = Modifier.size(width = 28.dp, height = 24.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(

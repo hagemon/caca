@@ -795,9 +795,9 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 				m.top = 0
 			}
 		} else {
-			baseH := []float32{26, 22, 20, 18, 16, 16}[level-1]
+			baseH := []float32{28, 23, 19, 16.5, 15, 14}[level-1]
 			m.font.Size = baseH * z
-			m.font.LineHeight = []float32{36.4, 30.8, 28, 25.2, 26, 26}[level-1] / baseH
+			m.font.LineHeight = []float32{38, 32, 27, 24, 24, 22}[level-1] / baseH
 			m.top = []float32{26, 22, 20, 18, 18, 16}[level-1] * z
 			m.bottom = []float32{10, 8, 8, 8, 8, 8}[level-1] * z
 			if e.isFirstBlock(b) {

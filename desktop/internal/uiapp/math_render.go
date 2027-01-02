@@ -55,12 +55,12 @@ func compactMarkdownTheme(accent s.Color) *markdown.Theme {
 		TableCellPadding:    [2]float32{0.50, 0.30},
 		Checkbox:            colInkSelectedBG,
 		Headings: [6]markdown.HeadingStyle{
-			{Size: 1.24, Weight: s.Semibold, Top: 0.42, Bottom: 0.22, Rule: false},
-			{Size: 1.13, Weight: s.Semibold, Top: 0.36, Bottom: 0.18, Rule: false},
-			{Size: 1.05, Weight: s.Semibold, Top: 0.30, Bottom: 0.14, Rule: false},
-			{Size: 1.00, Weight: s.Semibold, Top: 0.24, Bottom: 0.10, Rule: false},
-			{Size: 0.96, Weight: s.Medium, Top: 0.20, Bottom: 0.08, Rule: false},
-			{Size: 0.92, Weight: s.Medium, Top: 0.18, Bottom: 0.08, Rule: false},
+			{Size: 1.62, Weight: s.Bold, Top: 0.56, Bottom: 0.28, Rule: false},
+			{Size: 1.38, Weight: s.Semibold, Top: 0.46, Bottom: 0.22, Rule: false},
+			{Size: 1.20, Weight: s.Semibold, Top: 0.36, Bottom: 0.16, Rule: false},
+			{Size: 1.08, Weight: s.Semibold, Top: 0.28, Bottom: 0.12, Rule: false},
+			{Size: 1.00, Weight: s.Semibold, Top: 0.22, Bottom: 0.10, Rule: false},
+			{Size: 0.94, Weight: s.Medium, Top: 0.18, Bottom: 0.08, Rule: false},
 		},
 	}
 }

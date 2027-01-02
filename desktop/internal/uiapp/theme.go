@@ -165,8 +165,9 @@ func arcEditorTheme(accentID string, dark bool) (*ui.Theme, arcmdeditor.Page) {
 		t.Focus = accent.Alpha(0.55)
 		t.Danger = s.Hex("#ef6f5c")
 		return &t, arcmdeditor.Page{
-			MenuAccent: menuAccent,
-			Popover:    s.Hex("#2c2824"),
+			MenuAccent:    menuAccent,
+			Popover:       s.Hex("#2c2824"),
+			HeadingWeight: 600,
 		}
 	}
 	t := *ui.LightTheme()
@@ -183,8 +184,9 @@ func arcEditorTheme(accentID string, dark bool) (*ui.Theme, arcmdeditor.Page) {
 	t.Focus = accent.Alpha(0.55)
 	t.Danger = s.Hex("#d43c24")
 	return &t, arcmdeditor.Page{
-		MenuAccent: menuAccent,
-		Popover:    s.Hex("#ffffff"),
+		MenuAccent:    menuAccent,
+		Popover:       s.Hex("#ffffff"),
+		HeadingWeight: 600,
 	}
 }
 
