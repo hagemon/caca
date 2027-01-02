@@ -42,6 +42,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +81,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -90,6 +94,7 @@ import app.caca.memos.data.composeContentWithTags
 import app.caca.memos.data.sanitizeTag
 import app.caca.memos.data.stripTagLinesForEditor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -804,30 +809,40 @@ fun EditorScreen(state: CacaAppState) {
     }
 
     if (showAddTagDialog) {
+        val tagFocusRequester = remember { FocusRequester() }
+        val commitNewTag = {
+            val clean = sanitizeTag(newTagInput)
+            if (clean.isNotEmpty() && editorTags.none { it.equals(clean, ignoreCase = true) }) {
+                editorTags.add(clean)
+            }
+            newTagInput = ""
+            showAddTagDialog = false
+        }
         AlertDialog(
             onDismissRequest = { showAddTagDialog = false },
             containerColor = p.card,
             title = { Text(state.tr("editor.addTag"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.text) },
             text = {
+                val dialogKeyboard = LocalSoftwareKeyboardController.current
+                LaunchedEffect(Unit) {
+                    delay(80)
+                    tagFocusRequester.requestFocus()
+                    dialogKeyboard?.show()
+                }
                 OutlinedTextField(
                     value = newTagInput,
                     onValueChange = { newTagInput = it },
                     placeholder = { Text("tag") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { commitNewTag() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(tagFocusRequester),
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        val clean = sanitizeTag(newTagInput)
-                        if (clean.isNotEmpty() && editorTags.none { it.equals(clean, ignoreCase = true) }) {
-                            editorTags.add(clean)
-                        }
-                        newTagInput = ""
-                        showAddTagDialog = false
-                    },
-                ) { Text(state.tr("common.confirm"), color = p.accentInk) }
+                TextButton(onClick = commitNewTag) { Text(state.tr("common.confirm"), color = p.accentInk) }
             },
             dismissButton = {
                 TextButton(onClick = { showAddTagDialog = false }) { Text(state.tr("common.cancel"), color = p.textMuted) }
