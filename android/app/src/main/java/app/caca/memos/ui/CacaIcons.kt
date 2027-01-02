@@ -324,6 +324,12 @@ object CacaIcons {
         }
     }
 
+    val Check: ImageVector by lazy {
+        strokeIcon("Check", 2.3f) {
+            sPath(2.3f) { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7.5f) }
+        }
+    }
+
     val Sparkles: ImageVector by lazy {
         strokeIcon("Sparkles", 1.9f) {
             sPath(1.9f) {

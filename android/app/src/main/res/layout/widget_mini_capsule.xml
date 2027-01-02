@@ -6,15 +6,15 @@
     android:background="@drawable/widget_bg_card"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="11dp"
+    android:paddingStart="13dp"
     android:paddingTop="8dp"
-    android:paddingEnd="8dp"
+    android:paddingEnd="12dp"
     android:paddingBottom="8dp">
 
     <ImageView
         android:id="@+id/widget_logo"
-        android:layout_width="26dp"
-        android:layout_height="26dp"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
         android:contentDescription="Caca"
         android:src="@drawable/caca_logo" />
 
@@ -33,9 +33,8 @@
 
     <FrameLayout
         android:id="@+id/widget_ai_btn"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:background="@drawable/widget_bg_accent_soft">
+        android:layout_width="28dp"
+        android:layout_height="28dp">
 
         <ImageView
             android:layout_width="16dp"

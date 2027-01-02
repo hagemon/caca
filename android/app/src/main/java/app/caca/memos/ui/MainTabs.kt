@@ -9,10 +9,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -64,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -72,6 +76,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -85,101 +90,158 @@ import app.caca.memos.data.Memo
 import app.caca.memos.data.MemoView
 import app.caca.memos.data.extractInlineTags
 import app.caca.memos.data.formatCompactDate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.format.TextStyle as TimeTextStyle
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun formatEditorialDayHeader(date: LocalDate?, today: LocalDate, lang: String): String {
+    if (date == null) return if (lang == "en") "Earlier" else "更早"
+    if (lang == "en") {
+        val wd = date.dayOfWeek.getDisplayName(TimeTextStyle.SHORT, Locale.ENGLISH)
+        return when (date) {
+            today -> "Today · ${date.monthValue}/${date.dayOfMonth}"
+            today.minusDays(1) -> "Yesterday · ${date.monthValue}/${date.dayOfMonth}"
+            else -> if (date.year == today.year) "${date.monthValue}/${date.dayOfMonth} · $wd"
+            else "${date.year}/${date.monthValue}/${date.dayOfMonth}"
+        }
+    }
+    val wd = when (date.dayOfWeek.value) {
+        1 -> "周一"
+        2 -> "周二"
+        3 -> "周三"
+        4 -> "周四"
+        5 -> "周五"
+        6 -> "周六"
+        else -> "周日"
+    }
+    return when (date) {
+        today -> "今天 · ${date.monthValue}月${date.dayOfMonth}日"
+        today.minusDays(1) -> "昨天 · ${date.monthValue}月${date.dayOfMonth}日"
+        else -> if (date.year == today.year) "${date.monthValue}月${date.dayOfMonth}日 · $wd"
+        else "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TimelineTab(state: CacaAppState) {
     val p = LocalSunbeam.current
+    val today = remember { LocalDate.now() }
+    var searchOpen by remember { mutableStateOf(state.timelineSearch.isNotEmpty()) }
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = state.tr("nav.timeline"),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = p.text,
-            )
-            Spacer(Modifier.weight(1f))
-            if (state.updateResult.hasUpdate) {
-                UpdateHeaderPill(version = state.updateResult.latestVersion) { state.settingsOpen = true }
-                Spacer(Modifier.width(4.dp))
-            }
-            IconButton(onClick = { state.settingsOpen = true }, modifier = Modifier.size(36.dp)) {
-                Icon(CacaIcons.Settings, contentDescription = state.tr("settings.title"), tint = p.textMuted, modifier = Modifier.size(19.dp))
-            }
+    val groupedByDay = remember(state.timelineMemos) {
+        val map = LinkedHashMap<LocalDate?, MutableList<Memo>>()
+        for (m in state.timelineMemos) {
+            map.getOrPut(m.localDate()) { mutableListOf() }.add(m)
         }
+        map.entries.map { it.key to it.value.toList() }
+    }
 
-        // Inline Search Pill
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.background)
+            .statusBarsPadding(),
+    ) {
+        // Editorial Top Bar: Title | expandable Search icon + Settings (zero permanent search box bloat!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .height(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(p.card)
-                .border(1.dp, p.borderSoft, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp),
+                .height(50.dp)
+                .padding(start = 18.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(CacaIcons.Search, contentDescription = null, tint = p.textFaint, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (state.timelineSearch.isEmpty()) {
-                    Text(state.tr("timeline.search"), fontSize = 13.sp, color = p.textFaint)
+            if (searchOpen) {
+                LaunchedEffect(Unit) {
+                    delay(40)
+                    searchFocus.requestFocus()
+                    keyboard?.show()
                 }
-                BasicTextField(
-                    value = state.timelineSearch,
-                    onValueChange = { state.setSearchQuery(it) },
-                    singleLine = true,
-                    textStyle = TextStyle(color = p.text, fontSize = 13.5.sp),
-                    cursorBrush = SolidColor(p.accent),
-                    modifier = Modifier.fillMaxWidth(),
+                Icon(CacaIcons.Search, contentDescription = null, tint = p.textFaint, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (state.timelineSearch.isEmpty()) {
+                        Text(state.tr("timeline.search"), fontSize = 14.sp, color = p.textFaint)
+                    }
+                    BasicTextField(
+                        value = state.timelineSearch,
+                        onValueChange = { state.setSearchQuery(it) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = p.text, fontSize = 14.5.sp),
+                        cursorBrush = SolidColor(p.accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocus),
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        if (state.timelineSearch.isNotEmpty()) state.setSearchQuery("")
+                        searchOpen = false
+                        keyboard?.hide()
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(CacaIcons.Close, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(17.dp))
+                }
+            } else {
+                Text(
+                    text = state.tr("nav.timeline"),
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.text,
                 )
-            }
-            if (state.timelineSearch.isNotEmpty()) {
-                IconButton(onClick = { state.setSearchQuery("") }, modifier = Modifier.size(26.dp)) {
-                    Icon(CacaIcons.Close, contentDescription = null, tint = p.textFaint, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.weight(1f))
+                if (state.updateResult.hasUpdate) {
+                    UpdateHeaderPill(version = state.updateResult.latestVersion) { state.settingsOpen = true }
+                    Spacer(Modifier.width(4.dp))
+                }
+                IconButton(onClick = { searchOpen = true }, modifier = Modifier.size(36.dp)) {
+                    Icon(CacaIcons.Search, contentDescription = state.tr("timeline.search"), tint = p.textMuted, modifier = Modifier.size(18.5.dp))
+                }
+                IconButton(onClick = { state.settingsOpen = true }, modifier = Modifier.size(36.dp)) {
+                    Icon(CacaIcons.Settings, contentDescription = state.tr("settings.title"), tint = p.textMuted, modifier = Modifier.size(19.dp))
                 }
             }
         }
 
-        // Horizontal quick filter strip (All + Views + Top Tags)
+        // Minimal Editorial Text-Only Filter Tabs (no pill box clutter!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
             val allSelected = state.timelineFilterView == null && state.timelineFilterTag == null
-            FilterChipPill(
+            EditorialFilterTab(
                 label = state.tr("timeline.all"),
                 selected = allSelected,
                 onClick = { state.setTimelineFilter(null, null) },
             )
             for (v in state.memoViews) {
-                FilterChipPill(
+                EditorialFilterTab(
                     label = v.title,
                     selected = state.timelineFilterView?.name == v.name,
                     onClick = { state.setTimelineFilter(view = v, tag = null) },
                 )
             }
             for (ts in state.tagStats.take(10)) {
-                FilterChipPill(
+                EditorialFilterTab(
                     label = "#${ts.name}",
                     selected = state.timelineFilterTag == ts.name,
                     onClick = { state.setTimelineFilter(view = null, tag = ts.name) },
                 )
             }
         }
+        HorizontalDivider(color = p.borderSoft, thickness = 0.6.dp)
 
+        // Seamless Editorial Paper Stream (Day sections + Left time gutter + Pure typography)
         PullToRefreshBox(
             isRefreshing = state.timelineRefreshing,
             onRefresh = { state.scope.launch { state.loadTimeline(reset = true) } },
@@ -189,30 +251,47 @@ fun TimelineTab(state: CacaAppState) {
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 92.dp),
             ) {
                 if (state.timelineMemos.isEmpty() && !state.timelineRefreshing) {
                     item(key = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 48.dp),
+                                .padding(vertical = 56.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(state.tr("timeline.empty"), fontSize = 13.sp, color = p.textFaint)
                         }
                     }
                 } else {
-                    items(state.timelineMemos, key = { it.name }) { memo ->
-                        MemoCard(memo = memo, state = state, showDate = true)
+                    groupedByDay.forEachIndexed { groupIdx, (dayDate, dayMemos) ->
+                        item(key = "hdr_${dayDate?.toString() ?: "none"}") {
+                            Text(
+                                text = formatEditorialDayHeader(dayDate, today, state.language),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textFaint,
+                                modifier = Modifier.padding(
+                                    top = if (groupIdx == 0) 6.dp else 18.dp,
+                                    bottom = 6.dp,
+                                ),
+                            )
+                        }
+                        itemsIndexed(dayMemos, key = { _, m -> m.name }) { idx, memo ->
+                            EditorialTimelineRow(
+                                memo = memo,
+                                state = state,
+                                showDivider = idx < dayMemos.lastIndex,
+                            )
+                        }
                     }
                     if (state.timelineNextToken.isNotBlank()) {
                         item(key = "loadMore") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 TextButton(
@@ -235,32 +314,152 @@ fun TimelineTab(state: CacaAppState) {
 }
 
 @Composable
-private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun EditorialFilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
     val p = LocalSunbeam.current
-    Box(
+    Column(
         modifier = Modifier
-            .height(29.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) p.accent else p.flat)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(top = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) p.accentFg else p.textMuted,
+            color = if (selected) p.text else p.textFaint,
             maxLines = 1,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        Box(
+            modifier = Modifier
+                .width(if (selected) 20.dp else 0.dp)
+                .height(2.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (selected) p.accent else Color.Transparent),
         )
     }
 }
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun EditorialTimelineRow(
+    memo: Memo,
+    state: CacaAppState,
+    showDivider: Boolean,
+) {
+    val p = LocalSunbeam.current
+    val allTags = remember(memo.tags, memo.content) {
+        (memo.tags + extractInlineTags(memo.content)).distinctBy { it.lowercase() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { state.openEditEditor(memo) },
+                onLongClick = { state.actionSheetMemo = memo },
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            // Left quiet time column + subtle pin dot
+            Column(
+                modifier = Modifier
+                    .width(46.dp)
+                    .padding(top = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = memo.timeLabel(),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = p.textFaint,
+                )
+                if (memo.pinned) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(p.accent),
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            // Right pure typography & inline whisper tags (no card frame, no action icon spam!)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MarkdownContent(
+                    content = memo.content,
+                    attachments = memo.attachments,
+                    client = state.client,
+                    onToggleCheckbox = { lineIdx -> state.toggleMemoCheckbox(memo, lineIdx) },
+                    onOpenImage = { url, title -> state.lightboxImage = url to title },
+                )
+                if (allTags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for (t in allTags) {
+                            val color = when (t.lowercase()) {
+                                "todo" -> p.todo
+                                "done" -> p.done
+                                else -> p.textFaint
+                            }
+                            Text(
+                                text = "#$t",
+                                fontSize = 11.5.sp,
+                                fontWeight = if (t.equals("todo", true) || t.equals("done", true)) FontWeight.SemiBold else FontWeight.Normal,
+                                color = color,
+                                modifier = Modifier.clickable {
+                                    when (t.lowercase()) {
+                                        "todo" -> {
+                                            state.tasksTabMode = "todo"
+                                            state.activeTab = BottomTab.TASKS
+                                        }
+                                        "done" -> {
+                                            state.tasksTabMode = "done"
+                                            state.activeTab = BottomTab.TASKS
+                                        }
+                                        else -> state.setTimelineFilter(view = null, tag = t)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                color = p.borderSoft,
+                thickness = 0.6.dp,
+                modifier = Modifier.padding(start = 52.dp),
+            )
+        }
+    }
+}
+
+private data class TaskSection(val key: String, val label: String, val items: List<Memo>)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TasksTab(state: CacaAppState) {
     val p = LocalSunbeam.current
     val scope = rememberCoroutineScope()
+    val today = remember { LocalDate.now() }
     val pagerState = rememberPagerState(
         initialPage = if (state.tasksTabMode == "done") 1 else 0,
         pageCount = { 2 },
@@ -279,20 +478,57 @@ fun TasksTab(state: CacaAppState) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        // Clean Top Bar — NO AI button
+    val slideFrac = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+    val todoSections = remember(state.todoMemos, state.language, today) {
+        val overdue = mutableListOf<Memo>()
+        val todayList = mutableListOf<Memo>()
+        val upcoming = mutableListOf<Memo>()
+        for (m in state.todoMemos) {
+            val d = m.localDate()
+            when {
+                d == null || d.isAfter(today) -> upcoming.add(m)
+                d.isBefore(today) -> overdue.add(m)
+                else -> todayList.add(m)
+            }
+        }
+        val isEn = state.language == "en"
+        buildList {
+            if (overdue.isNotEmpty()) add(TaskSection("overdue", if (isEn) "Earlier" else "更早", overdue))
+            if (todayList.isNotEmpty()) add(TaskSection("today", if (isEn) "Today" else "今天", todayList))
+            if (upcoming.isNotEmpty()) add(TaskSection("upcoming", if (isEn) "Upcoming" else "即将到来", upcoming))
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.background)
+            .statusBarsPadding(),
+    ) {
+        // Editorial Things-3 Header: Large clean Todo / Done title switch (NO bulky segmented pill box!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
+                .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = state.tr("nav.tasks"),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = p.text,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                EditorialTasksHeaderTab(
+                    title = state.tr("tasks.todo"),
+                    count = state.todoMemos.size,
+                    activeFraction = (1f - slideFrac).coerceIn(0f, 1f),
+                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                )
+                EditorialTasksHeaderTab(
+                    title = state.tr("tasks.done"),
+                    count = state.doneMemos.size,
+                    activeFraction = slideFrac,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (state.updateResult.hasUpdate) {
                 UpdateHeaderPill(version = state.updateResult.latestVersion) { state.settingsOpen = true }
@@ -303,45 +539,6 @@ fun TasksTab(state: CacaAppState) {
             }
         }
 
-        // Animated Sliding Segmented Todo / Done Switch synced in real time with HorizontalPager
-        val slideFrac = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-        BoxWithConstraints(
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .width(220.dp)
-                .height(36.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(p.flat)
-                .padding(3.dp),
-        ) {
-            val slotW = maxWidth / 2
-            // Sliding thumb tracks both swipe gestures and tap animations continuously
-            Box(
-                modifier = Modifier
-                    .offset(x = slotW * slideFrac)
-                    .width(slotW)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(p.thumb),
-            )
-            Row(modifier = Modifier.fillMaxSize()) {
-                TaskSegmentLabel(
-                    label = "${state.tr("tasks.todo")} ${state.todoMemos.size}",
-                    dotColor = p.todo,
-                    selected = slideFrac < 0.5f,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                )
-                TaskSegmentLabel(
-                    label = "${state.tr("tasks.done")} ${state.doneMemos.size}",
-                    dotColor = p.done,
-                    selected = slideFrac >= 0.5f,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                )
-            }
-        }
-
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
@@ -349,7 +546,6 @@ fun TasksTab(state: CacaAppState) {
                 .weight(1f),
         ) { page ->
             val pageIsTodo = page == 0
-            val pageItems = if (pageIsTodo) state.todoMemos else state.doneMemos
 
             PullToRefreshBox(
                 isRefreshing = state.tasksRefreshing,
@@ -358,64 +554,94 @@ fun TasksTab(state: CacaAppState) {
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 92.dp),
                 ) {
-                    if (pageItems.isEmpty()) {
-                        item(key = "empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(180))
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = if (pageIsTodo) state.tr("tasks.emptyTodo") else state.tr("tasks.emptyDone"),
-                                    fontSize = 13.sp,
-                                    color = p.textFaint,
-                                )
+                    if (pageIsTodo) {
+                        if (state.todoMemos.isEmpty()) {
+                            item(key = "emptyTodo") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(180))
+                                        .padding(vertical = 56.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(state.tr("tasks.emptyTodo"), fontSize = 13.sp, color = p.textFaint)
+                                }
+                            }
+                        } else {
+                            todoSections.forEachIndexed { secIdx, section ->
+                                item(key = "sec_${section.key}") {
+                                    Text(
+                                        text = section.label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = p.textFaint,
+                                        modifier = Modifier
+                                            .animateItem(fadeInSpec = tween(200), fadeOutSpec = tween(160))
+                                            .padding(top = if (secIdx == 0) 6.dp else 18.dp, bottom = 4.dp),
+                                    )
+                                }
+                                itemsIndexed(section.items, key = { _, m -> m.name }) { idx, memo ->
+                                    val pendingTarget = state.pendingTaskFlips[memo.name]
+                                    val displayAsTodo = when (pendingTarget) {
+                                        "done" -> false
+                                        "todo" -> true
+                                        else -> true
+                                    }
+                                    val isUrgentTime = section.key == "today" || section.key == "overdue"
+                                    EditorialTaskRow(
+                                        memo = memo,
+                                        displayAsTodo = displayAsTodo,
+                                        isPendingFlip = pendingTarget != null,
+                                        highlightTime = isUrgentTime,
+                                        showDivider = idx < section.items.lastIndex,
+                                        onToggleStatus = { state.toggleTaskWithDelay(memo, "done") },
+                                        onOpenEdit = { state.openEditEditor(memo) },
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = tween(220),
+                                            fadeOutSpec = tween(200),
+                                            placementSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                        ),
+                                    )
+                                }
                             }
                         }
                     } else {
-                        itemsIndexed(pageItems, key = { _, m -> m.name }) { idx, memo ->
-                            val isFirst = idx == 0
-                            val isLast = idx == pageItems.lastIndex
-                            val rowShape = RoundedCornerShape(
-                                topStart = if (isFirst) 16.dp else 0.dp,
-                                topEnd = if (isFirst) 16.dp else 0.dp,
-                                bottomStart = if (isLast) 16.dp else 0.dp,
-                                bottomEnd = if (isLast) 16.dp else 0.dp,
-                            )
-                            val pendingTarget = state.pendingTaskFlips[memo.name]
-                            val displayAsTodo = when (pendingTarget) {
-                                "done" -> false
-                                "todo" -> true
-                                else -> pageIsTodo
+                        if (state.doneMemos.isEmpty()) {
+                            item(key = "emptyDone") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(180))
+                                        .padding(vertical = 56.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(state.tr("tasks.emptyDone"), fontSize = 13.sp, color = p.textFaint)
+                                }
                             }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem(
-                                        fadeInSpec = tween(220),
-                                        fadeOutSpec = tween(200),
-                                        placementSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-                                    )
-                                    .clip(rowShape)
-                                    .background(p.card),
-                            ) {
-                                CompactTaskRow(
+                        } else {
+                            itemsIndexed(state.doneMemos, key = { _, m -> m.name }) { idx, memo ->
+                                val pendingTarget = state.pendingTaskFlips[memo.name]
+                                val displayAsTodo = when (pendingTarget) {
+                                    "done" -> false
+                                    "todo" -> true
+                                    else -> false
+                                }
+                                EditorialTaskRow(
                                     memo = memo,
                                     displayAsTodo = displayAsTodo,
                                     isPendingFlip = pendingTarget != null,
-                                    onToggleStatus = {
-                                        state.toggleTaskWithDelay(memo, if (pageIsTodo) "done" else "todo")
-                                    },
+                                    highlightTime = false,
+                                    showDivider = idx < state.doneMemos.lastIndex,
+                                    onToggleStatus = { state.toggleTaskWithDelay(memo, "todo") },
                                     onOpenEdit = { state.openEditEditor(memo) },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(220),
+                                        fadeOutSpec = tween(200),
+                                        placementSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                    ),
                                 )
-                                if (!isLast) {
-                                    HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
-                                }
                             }
                         }
                     }
@@ -426,142 +652,182 @@ fun TasksTab(state: CacaAppState) {
 }
 
 @Composable
-private fun TaskSegmentLabel(
-    label: String,
-    dotColor: Color,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
+private fun EditorialTasksHeaderTab(
+    title: String,
+    count: Int,
+    activeFraction: Float,
     onClick: () -> Unit,
 ) {
     val p = LocalSunbeam.current
+    val active = activeFraction >= 0.5f
     val textColor by animateColorAsState(
-        targetValue = if (selected) p.text else p.textMuted,
-        animationSpec = tween(durationMillis = 160),
-        label = "segLabelColor",
+        targetValue = if (active) p.text else p.textFaint.copy(alpha = 0.7f),
+        animationSpec = tween(160),
+        label = "taskHeaderColor",
     )
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+    val countColor by animateColorAsState(
+        targetValue = if (active) p.accentInk else p.textFaint.copy(alpha = 0.55f),
+        animationSpec = tween(160),
+        label = "taskHeaderCountColor",
+    )
+    Column(
+        modifier = Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+        ),
+        horizontalAlignment = Alignment.Start,
     ) {
-        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-        Text(
-            text = label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = textColor,
-            maxLines = 1,
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(bottom = 5.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+            )
+            if (count > 0) {
+                Text(
+                    text = "$count",
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    color = countColor,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(24.dp * activeFraction)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(p.accent.copy(alpha = activeFraction)),
         )
     }
 }
 
 @Composable
-private fun CompactTaskRow(
+private fun EditorialTaskRow(
     memo: Memo,
     displayAsTodo: Boolean,
     isPendingFlip: Boolean,
+    highlightTime: Boolean,
+    showDivider: Boolean,
     onToggleStatus: () -> Unit,
     onOpenEdit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val p = LocalSunbeam.current
     val (title, details) = remember(memo.content) { memo.splitTitleAndDetails() }
     val timeText = remember(memo.effectiveTime) { formatCompactDate(memo.effectiveTime) }
-    val badgeBg by animateColorAsState(
-        targetValue = if (displayAsTodo) p.todoBg else p.doneBg,
+
+    val ringColor by animateColorAsState(
+        targetValue = if (displayAsTodo) p.todo.copy(alpha = 0.78f) else p.done,
         animationSpec = tween(180),
-        label = "taskBadgeBg",
+        label = "taskRingColor",
     )
-    val badgeTint by animateColorAsState(
-        targetValue = if (displayAsTodo) p.todo else p.done,
+    val fillBg by animateColorAsState(
+        targetValue = if (displayAsTodo) Color.Transparent else p.doneBg,
         animationSpec = tween(180),
-        label = "taskBadgeTint",
+        label = "taskFillBg",
     )
     val titleColor by animateColorAsState(
         targetValue = if (displayAsTodo) p.text else p.textMuted,
         animationSpec = tween(180),
         label = "taskTitleColor",
     )
-    val badgeScale by animateFloatAsState(
-        targetValue = if (isPendingFlip) 1.08f else 1f,
+    val ringScale by animateFloatAsState(
+        targetValue = if (isPendingFlip) 1.12f else 1f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 500f),
-        label = "taskBadgeScale",
+        label = "taskRingScale",
     )
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenEdit)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        // Left status icon aligned with title baseline (flips immediately with smooth color & icon transition!)
-        Box(
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .padding(top = 1.dp)
-                .size(22.dp)
-                .graphicsLayer {
-                    scaleX = badgeScale
-                    scaleY = badgeScale
-                }
-                .clip(CircleShape)
-                .background(badgeBg)
-                .clickable(onClick = onToggleStatus),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .clickable(onClick = onOpenEdit)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Crossfade(
-                targetState = displayAsTodo,
-                animationSpec = tween(160),
-                label = "taskIconCrossfade",
-            ) { showTodo ->
-                Icon(
-                    imageVector = if (showTodo) CacaIcons.TodoCircle else CacaIcons.CheckCircle,
-                    contentDescription = null,
-                    tint = badgeTint,
-                    modifier = Modifier.size(13.5.dp),
-                )
+            // Refined 19dp hollow ring checkbox (Things 3 editorial restraint!)
+            Box(
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(20.dp)
+                    .graphicsLayer {
+                        scaleX = ringScale
+                        scaleY = ringScale
+                    }
+                    .clip(CircleShape)
+                    .background(fillBg)
+                    .border(1.7.dp, ringColor, CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onToggleStatus,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!displayAsTodo) {
+                    Icon(
+                        imageVector = CacaIcons.Check,
+                        contentDescription = null,
+                        tint = p.done,
+                        modifier = Modifier.size(11.5.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (timeText.isNotEmpty()) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = timeText,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (highlightTime && displayAsTodo) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (highlightTime && displayAsTodo) p.todo else p.textFaint,
+                        )
+                    }
+                }
+                if (details.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = details,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = p.textMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = timeText,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = p.textFaint,
-                )
-            }
-            if (details.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = details,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    color = p.textMuted,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        if (showDivider) {
+            HorizontalDivider(
+                color = p.borderSoft,
+                thickness = 0.6.dp,
+                modifier = Modifier.padding(start = 32.dp),
+            )
         }
     }
 }
