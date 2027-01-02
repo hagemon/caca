@@ -700,24 +700,34 @@ class CacaAppState(private val appContext: Context) {
         }
 
         updateInstalling = true
-        updateProgress = ""
-        updateProgressFraction = 0.04f
+        updateProgress = "0%"
+        updateProgressFraction = 0f
         scope.launch {
             try {
                 val updatesDir = File(appContext.cacheDir, "updates")
                 val apkName = res.assetName.ifBlank { "caca-android-${res.latestVersion}.apk" }
                 val targetFile = File(updatesDir, apkName)
+                var lastUiMs = 0L
+                var maxFrac = 0f
                 client.downloadFile(url, targetFile) { downloaded, total ->
                     if (total > 0) {
-                        val frac = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                        val pct = "${(frac * 100f).toInt().coerceIn(0, 100)}%"
-                        scope.launch {
-                            updateProgressFraction = frac
-                            updateProgress = pct
+                        val rawFrac = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        val monoFrac = maxOf(maxFrac, rawFrac)
+                        val nowMs = System.currentTimeMillis()
+                        if (monoFrac >= 1f || monoFrac - maxFrac >= 0.015f || nowMs - lastUiMs >= 40L) {
+                            maxFrac = monoFrac
+                            lastUiMs = nowMs
+                            val pct = "${(monoFrac * 100f).toInt().coerceIn(0, 100)}%"
+                            scope.launch {
+                                updateProgressFraction = monoFrac
+                                updateProgress = pct
+                            }
                         }
                     }
                 }
                 updateProgressFraction = 1f
+                updateProgress = "100%"
+                delay(180L)
                 val uri = FileProvider.getUriForFile(
                     appContext,
                     "${appContext.packageName}.fileprovider",

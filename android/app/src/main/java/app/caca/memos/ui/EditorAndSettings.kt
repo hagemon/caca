@@ -1156,7 +1156,7 @@ fun SettingsScreen(state: CacaAppState) {
             val upd = state.updateResult
             val cardProgress by animateFloatAsState(
                 targetValue = if (state.updateInstalling) state.updateProgressFraction else 0f,
-                animationSpec = tween(160),
+                animationSpec = tween(90),
                 label = "updateCardProgress",
             )
             Column(
@@ -1172,14 +1172,6 @@ fun SettingsScreen(state: CacaAppState) {
                                 topLeft = Offset.Zero,
                                 size = Size(fillW, size.height),
                             )
-                            if (cardProgress < 0.995f) {
-                                val edgeW = 1.5.dp.toPx()
-                                drawRect(
-                                    color = p.accent.copy(alpha = 0.45f),
-                                    topLeft = Offset((fillW - edgeW).coerceAtLeast(0f), 0f),
-                                    size = Size(edgeW, size.height),
-                                )
-                            }
                         }
                     }
                     .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp))
