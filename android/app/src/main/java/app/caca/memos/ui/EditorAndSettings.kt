@@ -9,17 +9,19 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -29,8 +31,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,9 +66,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -509,99 +515,114 @@ fun EditorScreen(state: CacaAppState) {
 
         HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
 
-        // Full-Height Writing Area (pure content without tag clutter!)
-        Column(
+        // Full-Height Writing Area (tapping anywhere — including empty space below text — focuses editor!)
+        val focusRequester = remember { FocusRequester() }
+        val keyboardController = LocalSoftwareKeyboardController.current
+
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxWidth(),
         ) {
-            if (previewMode) {
-                MarkdownContent(
-                    content = fieldValue.text,
-                    attachments = attachments.toList(),
-                    client = state.client,
-                    onToggleCheckbox = { lineIdx ->
-                        val next = toggleCheckboxAtLine(fieldValue.text, lineIdx)
-                        fieldValue = TextFieldValue(next, androidx.compose.ui.text.TextRange(next.length))
-                    },
-                    onOpenImage = { url, title -> state.lightboxImage = url to title },
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                ) {
-                    if (fieldValue.text.isEmpty()) {
-                        Text(
-                            text = state.tr("editor.placeholder"),
-                            fontSize = 15.sp,
-                            lineHeight = 23.sp,
-                            color = p.textFaint,
+            val viewportMinH = (maxHeight - 28.dp).coerceAtLeast(240.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .clickable(
+                        enabled = !previewMode,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    }
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (previewMode) {
+                    MarkdownContent(
+                        content = fieldValue.text,
+                        attachments = attachments.toList(),
+                        client = state.client,
+                        onToggleCheckbox = { lineIdx ->
+                            val next = toggleCheckboxAtLine(fieldValue.text, lineIdx)
+                            fieldValue = TextFieldValue(next, androidx.compose.ui.text.TextRange(next.length))
+                        },
+                        onOpenImage = { url, title -> state.lightboxImage = url to title },
+                    )
+                } else {
+                    val hasAtts = attachments.isNotEmpty() || uploading
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (fieldValue.text.isEmpty()) {
+                            Text(
+                                text = state.tr("editor.placeholder"),
+                                fontSize = 15.sp,
+                                lineHeight = 23.sp,
+                                color = p.textFaint,
+                            )
+                        }
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = { fieldValue = it },
+                            visualTransformation = visualTransform,
+                            textStyle = TextStyle(
+                                color = p.text,
+                                fontSize = 15.sp,
+                                lineHeight = 23.sp,
+                            ),
+                            cursorBrush = SolidColor(p.accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .defaultMinSize(minHeight = if (hasAtts) 160.dp else viewportMinH),
                         )
                     }
-                    BasicTextField(
-                        value = fieldValue,
-                        onValueChange = { fieldValue = it },
-                        visualTransformation = visualTransform,
-                        textStyle = TextStyle(
-                            color = p.text,
-                            fontSize = 15.sp,
-                            lineHeight = 23.sp,
-                        ),
-                        cursorBrush = SolidColor(p.accent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 320.dp),
-                    )
-                }
 
-                // Uploaded image attachment thumbnails with remove button
-                if (attachments.isNotEmpty() || uploading) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        for (att in attachments) {
-                            Box(modifier = Modifier.size(72.dp)) {
-                                AuthAsyncImage(
-                                    url = state.client.attachmentUrl(att),
-                                    title = att.filename,
-                                    client = state.client,
-                                    onClick = { state.lightboxImage = state.client.attachmentUrl(att) to att.filename },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(10.dp)),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(3.dp)
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.6f))
-                                        .clickable { attachments.remove(att) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(CacaIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                    // Uploaded image attachment thumbnails with remove button
+                    if (hasAtts) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (att in attachments) {
+                                Box(modifier = Modifier.size(72.dp)) {
+                                    AuthAsyncImage(
+                                        url = state.client.attachmentUrl(att),
+                                        title = att.filename,
+                                        client = state.client,
+                                        onClick = { state.lightboxImage = state.client.attachmentUrl(att) to att.filename },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(10.dp)),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(3.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .clickable { attachments.remove(att) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(CacaIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                                    }
                                 }
                             }
-                        }
-                        if (uploading) {
-                            Box(
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(p.flat),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            if (uploading) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(p.flat),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                }
                             }
                         }
                     }
@@ -609,15 +630,16 @@ fun EditorScreen(state: CacaAppState) {
             }
         }
 
-        // Seamless borderless Tag Area resting quietly at the bottom of the paper surface
-        // (no divider bar; glides smoothly up right above the toolbar when the keyboard opens!)
-        val isImeVisible = WindowInsets.isImeVisible
+        // Seamless borderless Tag Area resting quietly at the bottom of the paper surface.
+        // Uses imeAnimationTarget so toolbar reacts on frame 0 when IME starts opening OR dismissing!
+        val density = LocalDensity.current
+        val isImeTargetVisible = WindowInsets.imeAnimationTarget.getBottom(density) > 0
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(p.background)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = if (isImeVisible) 8.dp else 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (isImeTargetVisible) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -660,11 +682,11 @@ fun EditorScreen(state: CacaAppState) {
             }
         }
 
-        // Formatting Toolbar appears ONLY when keyboard (IME) is open!
+        // Formatting Toolbar appears/hides immediately on IME animation start (zero lag after keyboard closes!)
         AnimatedVisibility(
-            visible = !previewMode && isImeVisible,
-            enter = slideInVertically(tween(150)) { it } + fadeIn(tween(140)),
-            exit = slideOutVertically(tween(120)) { it } + fadeOut(tween(110)),
+            visible = !previewMode && isImeTargetVisible,
+            enter = expandVertically(tween(120), expandFrom = Alignment.Top) + fadeIn(tween(100)),
+            exit = shrinkVertically(tween(90), shrinkTowards = Alignment.Top) + fadeOut(tween(70)),
         ) {
             Column {
                 HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
