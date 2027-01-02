@@ -157,6 +157,8 @@ fun CalendarTab(state: CacaAppState) {
     val isSettledWeek by remember { derivedStateOf { progress.value <= 0.001f } }
     // Remember the week the user swiped to in Stage 3 so expanding Stage 3 -> Stage 2 anchors smoothly on that exact row
     var weekAnchorDate by remember { mutableStateOf<LocalDate?>(null) }
+    // Guards dayPagerState programmatic multi-day jumps (calendar tap -> list) so intermediate pages don't hijack selection
+    var programmaticDayTarget by remember { mutableStateOf<Int?>(null) }
 
     val selectedDay = state.calSelectedDay
 
@@ -226,37 +228,64 @@ fun CalendarTab(state: CacaAppState) {
         }
     }
 
-    // 4. Bottom day list pager settled -> switch to prev/next day & sync calendar highlight/month/week
-    LaunchedEffect(dayPagerState.settledPage) {
-        val newDay = today.plusDays((dayPagerState.settledPage - DAY_PAGER_BASE).toLong())
-        if (state.calSelectedDay != newDay) {
-            state.calSelectedDay = newDay
+    // 4. Bottom day list pager -> sync INSTANTLY on targetPage (the moment user flicks or crosses midpoint!)
+    // so the calendar highlight and week/month pager animate in lockstep with the bottom list!
+    LaunchedEffect(dayPagerState.targetPage) {
+        if (programmaticDayTarget != null) return@LaunchedEffect
+        val targetDay = today.plusDays((dayPagerState.targetPage - DAY_PAGER_BASE).toLong())
+        if (state.calSelectedDay != targetDay) {
+            state.calSelectedDay = targetDay
             weekAnchorDate = null
-            val targetYm = YearMonth.from(newDay)
+            val targetYm = YearMonth.from(targetDay)
             state.ensureMonthLoaded(targetYm, prefetchNeighbors = true)
             if (state.calMonth != targetYm) {
                 state.switchCalendarMonth(targetYm)
             }
             val wantMonthPage = monthPageFor(targetYm)
             if (monthPagerState.currentPage != wantMonthPage && !monthPagerState.isScrollInProgress) {
-                monthPagerState.animateScrollToPage(wantMonthPage)
+                launch { monthPagerState.animateScrollToPage(wantMonthPage) }
             }
-            val wantWeekPage = weekPageFor(newDay)
+            val wantWeekPage = weekPageFor(targetDay)
             if (weekPagerState.currentPage != wantWeekPage && !weekPagerState.isScrollInProgress) {
-                if (isSettledWeek) {
-                    weekPagerState.animateScrollToPage(wantWeekPage)
-                } else {
-                    weekPagerState.scrollToPage(wantWeekPage)
+                launch {
+                    if (isSettledWeek) {
+                        weekPagerState.animateScrollToPage(wantWeekPage)
+                    } else {
+                        weekPagerState.scrollToPage(wantWeekPage)
+                    }
                 }
             }
         }
     }
 
-    // 5. External selectedDay changes (e.g., tapping a calendar day or Today) -> smoothly scroll bottom day pager
+    // Reconcile once swipe settles (e.g. if user started a drag and cancelled back)
+    LaunchedEffect(dayPagerState.settledPage) {
+        if (programmaticDayTarget == dayPagerState.settledPage) {
+            programmaticDayTarget = null
+        }
+        if (programmaticDayTarget == null) {
+            val settledDay = today.plusDays((dayPagerState.settledPage - DAY_PAGER_BASE).toLong())
+            if (state.calSelectedDay != settledDay) {
+                state.calSelectedDay = settledDay
+                weekAnchorDate = null
+                val targetYm = YearMonth.from(settledDay)
+                if (state.calMonth != targetYm) {
+                    state.switchCalendarMonth(targetYm)
+                }
+            }
+        }
+    }
+
+    // 5. External selectedDay changes -> smoothly scroll bottom day pager
     LaunchedEffect(selectedDay) {
         val wantDayPage = dayPageFor(selectedDay)
-        if (dayPagerState.currentPage != wantDayPage && !dayPagerState.isScrollInProgress) {
-            dayPagerState.animateScrollToPage(wantDayPage)
+        if (dayPagerState.currentPage != wantDayPage && !dayPagerState.isScrollInProgress && dayPagerState.targetPage != wantDayPage) {
+            programmaticDayTarget = wantDayPage
+            try {
+                dayPagerState.animateScrollToPage(wantDayPage)
+            } finally {
+                if (programmaticDayTarget == wantDayPage) programmaticDayTarget = null
+            }
         }
     }
 
@@ -298,7 +327,14 @@ fun CalendarTab(state: CacaAppState) {
         }
         val destDay = dayPageFor(date)
         if (dayPagerState.currentPage != destDay) {
-            scope.launch { dayPagerState.animateScrollToPage(destDay) }
+            programmaticDayTarget = destDay
+            scope.launch {
+                try {
+                    dayPagerState.animateScrollToPage(destDay)
+                } finally {
+                    if (programmaticDayTarget == destDay) programmaticDayTarget = null
+                }
+            }
         }
         // Intentionally KEEP current stage — let the user adjust stage on their own!
     }
@@ -500,7 +536,12 @@ fun CalendarTab(state: CacaAppState) {
                                     } else {
                                         monthPagerState.animateScrollToPage(MONTH_PAGER_BASE)
                                     }
-                                    dayPagerState.animateScrollToPage(DAY_PAGER_BASE)
+                                    programmaticDayTarget = DAY_PAGER_BASE
+                                    try {
+                                        dayPagerState.animateScrollToPage(DAY_PAGER_BASE)
+                                    } finally {
+                                        if (programmaticDayTarget == DAY_PAGER_BASE) programmaticDayTarget = null
+                                    }
                                 }
                             }
                             .padding(vertical = 4.dp, horizontal = 2.dp),

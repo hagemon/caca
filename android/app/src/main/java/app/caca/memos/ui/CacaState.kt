@@ -28,6 +28,7 @@ import app.caca.memos.data.parseIsoLocalDate
 import app.caca.memos.data.toggleStatusTagContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -97,6 +98,9 @@ class CacaAppState(private val appContext: Context) {
     var todoMemos by mutableStateOf<List<Memo>>(emptyList())
     var doneMemos by mutableStateOf<List<Memo>>(emptyList())
     var tasksRefreshing by mutableStateOf(false)
+    // Pending 1-second visual flip (memo.name -> targetTag "done" | "todo") before committing & moving between lists
+    val pendingTaskFlips = mutableStateMapOf<String, String>()
+    private val pendingTaskJobs = HashMap<String, Job>()
 
     // Organize (Views & Tags)
     var memoViews by mutableStateOf<List<MemoView>>(emptyList())
@@ -216,6 +220,9 @@ class CacaAppState(private val appContext: Context) {
             timelineMemos = emptyList()
             todoMemos = emptyList()
             doneMemos = emptyList()
+            pendingTaskJobs.values.forEach { it.cancel() }
+            pendingTaskJobs.clear()
+            pendingTaskFlips.clear()
             memoViews = emptyList()
             tagStats = emptyList()
             calDayCounts = emptyMap()
@@ -488,6 +495,35 @@ class CacaAppState(private val appContext: Context) {
                 showToast(e.message ?: "更新状态失败")
             }
         }
+    }
+
+    // Tasks page 1-second delayed toggle: flips icon/color immediately (tap again within 1s to undo!),
+    // then commits to server and moves between Todo <-> Done lists after 1 second.
+    fun toggleTaskWithDelay(memo: Memo, targetTag: String) {
+        if (pendingTaskFlips.containsKey(memo.name)) {
+            pendingTaskJobs.remove(memo.name)?.cancel()
+            pendingTaskFlips.remove(memo.name)
+            return
+        }
+        val opposite = if (targetTag == "todo") "done" else "todo"
+        val nextContent = toggleStatusTagContent(memo.content, targetTag, opposite)
+        pendingTaskFlips[memo.name] = targetTag
+        val job = scope.launch {
+            try {
+                delay(1000L)
+                client.updateMemo(memoName = memo.name, content = nextContent)
+                loadTasks()
+                refreshAllData()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showToast(e.message ?: "更新状态失败")
+            } finally {
+                pendingTaskFlips.remove(memo.name)
+                pendingTaskJobs.remove(memo.name)
+            }
+        }
+        pendingTaskJobs[memo.name] = job
     }
 
     fun toggleMemoCheckbox(memo: Memo, lineIndex: Int) {

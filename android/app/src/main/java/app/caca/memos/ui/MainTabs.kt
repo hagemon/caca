@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -382,11 +385,18 @@ fun TasksTab(state: CacaAppState) {
                                     .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp)),
                             ) {
                                 pageItems.forEachIndexed { idx, memo ->
+                                    val pendingTarget = state.pendingTaskFlips[memo.name]
+                                    val displayAsTodo = when (pendingTarget) {
+                                        "done" -> false
+                                        "todo" -> true
+                                        else -> pageIsTodo
+                                    }
                                     CompactTaskRow(
                                         memo = memo,
-                                        isTodoMode = pageIsTodo,
+                                        displayAsTodo = displayAsTodo,
+                                        isPendingFlip = pendingTarget != null,
                                         onToggleStatus = {
-                                            state.toggleTodoOrDone(memo, if (pageIsTodo) "done" else "todo")
+                                            state.toggleTaskWithDelay(memo, if (pageIsTodo) "done" else "todo")
                                         },
                                         onOpenEdit = { state.openEditEditor(memo) },
                                     )
@@ -442,13 +452,34 @@ private fun TaskSegmentLabel(
 @Composable
 private fun CompactTaskRow(
     memo: Memo,
-    isTodoMode: Boolean,
+    displayAsTodo: Boolean,
+    isPendingFlip: Boolean,
     onToggleStatus: () -> Unit,
     onOpenEdit: () -> Unit,
 ) {
     val p = LocalSunbeam.current
     val (title, details) = remember(memo.content) { memo.splitTitleAndDetails() }
     val timeText = remember(memo.effectiveTime) { formatCompactDate(memo.effectiveTime) }
+    val badgeBg by animateColorAsState(
+        targetValue = if (displayAsTodo) p.todoBg else p.doneBg,
+        animationSpec = tween(180),
+        label = "taskBadgeBg",
+    )
+    val badgeTint by animateColorAsState(
+        targetValue = if (displayAsTodo) p.todo else p.done,
+        animationSpec = tween(180),
+        label = "taskBadgeTint",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (displayAsTodo) p.text else p.textMuted,
+        animationSpec = tween(180),
+        label = "taskTitleColor",
+    )
+    val badgeScale by animateFloatAsState(
+        targetValue = if (isPendingFlip) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 500f),
+        label = "taskBadgeScale",
+    )
 
     Row(
         modifier = Modifier
@@ -457,22 +488,32 @@ private fun CompactTaskRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        // Left status icon aligned with title baseline
+        // Left status icon aligned with title baseline (flips immediately with smooth color & icon transition!)
         Box(
             modifier = Modifier
                 .padding(top = 1.dp)
                 .size(22.dp)
+                .graphicsLayer {
+                    scaleX = badgeScale
+                    scaleY = badgeScale
+                }
                 .clip(CircleShape)
-                .background(if (isTodoMode) p.todoBg else p.doneBg)
+                .background(badgeBg)
                 .clickable(onClick = onToggleStatus),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = if (isTodoMode) CacaIcons.TodoCircle else CacaIcons.CheckCircle,
-                contentDescription = null,
-                tint = if (isTodoMode) p.todo else p.done,
-                modifier = Modifier.size(13.5.dp),
-            )
+            Crossfade(
+                targetState = displayAsTodo,
+                animationSpec = tween(160),
+                label = "taskIconCrossfade",
+            ) { showTodo ->
+                Icon(
+                    imageVector = if (showTodo) CacaIcons.TodoCircle else CacaIcons.CheckCircle,
+                    contentDescription = null,
+                    tint = badgeTint,
+                    modifier = Modifier.size(13.5.dp),
+                )
+            }
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -485,7 +526,7 @@ private fun CompactTaskRow(
                     text = title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isTodoMode) p.text else p.textMuted,
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
