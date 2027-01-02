@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
@@ -70,12 +71,13 @@ class CacaAppState(private val appContext: Context) {
     var actionSheetMemo by mutableStateOf<Memo?>(null)
     var lightboxImage by mutableStateOf<Pair<String, String>?>(null)
 
-    // Calendar state (3-state vertical gesture!)
+    // Calendar state (3-state vertical gesture + per-month cache with background neighbor prefetch!)
     var calMonth by mutableStateOf(YearMonth.now())
     var calSelectedDay by mutableStateOf<LocalDate?>(LocalDate.now())
     var calGestureMode by mutableStateOf(CalendarGestureMode.MONTH)
     var calDayCounts by mutableStateOf<Map<String, Int>>(emptyMap())
-    var monthMemosByDay by mutableStateOf<Map<String, List<Memo>>>(emptyMap())
+    val monthMemosCache = mutableStateMapOf<YearMonth, Map<String, List<Memo>>>()
+    private val monthFetchInFlight = mutableSetOf<YearMonth>()
     var calRefreshing by mutableStateOf(false)
 
     // Timeline + Filter state
@@ -205,7 +207,8 @@ class CacaAppState(private val appContext: Context) {
             tokenInput = ""
             passwordInput = ""
             currentUser = app.caca.memos.data.User()
-            monthMemosByDay = emptyMap()
+            monthMemosCache.clear()
+            monthFetchInFlight.clear()
             timelineMemos = emptyList()
             todoMemos = emptyList()
             doneMemos = emptyList()
@@ -218,8 +221,14 @@ class CacaAppState(private val appContext: Context) {
 
     fun refreshAllData() {
         if (!loggedIn) return
+        // Invalidate cached neighbor months so moved/edited memos stay consistent, while keeping current month visible during refresh
+        val keepMonth = calMonth
+        val staleKeys = monthMemosCache.keys.filter { it != keepMonth }
+        for (k in staleKeys) {
+            monthMemosCache.remove(k)
+        }
         scope.launch { loadStatsAndViews() }
-        scope.launch { loadCalendarMonth(calMonth) }
+        scope.launch { loadCalendarMonth(keepMonth, force = true, prefetchNeighbors = true) }
         scope.launch { loadTimeline(reset = true) }
         scope.launch { loadTasks() }
     }
@@ -252,24 +261,25 @@ class CacaAppState(private val appContext: Context) {
 
     fun switchCalendarMonth(target: YearMonth) {
         calMonth = target
+        // Do NOT auto-select day 1 when swiping to another month; clear selection to show whole month naturally
         if (calSelectedDay != null && YearMonth.from(calSelectedDay) != target) {
-            calSelectedDay = target.atDay(1)
+            calSelectedDay = null
         }
-        scope.launch { loadCalendarMonth(target) }
+        scope.launch { loadCalendarMonth(target, force = false, prefetchNeighbors = true) }
     }
 
     fun jumpCalendarToday() {
         val today = LocalDate.now()
         calMonth = YearMonth.from(today)
         calSelectedDay = today
-        scope.launch { loadCalendarMonth(calMonth) }
+        scope.launch { loadCalendarMonth(calMonth, force = false, prefetchNeighbors = true) }
     }
 
     fun onTapCalendarDay(date: LocalDate) {
         if (YearMonth.from(date) != calMonth) {
             calMonth = YearMonth.from(date)
             calSelectedDay = date
-            scope.launch { loadCalendarMonth(calMonth) }
+            scope.launch { loadCalendarMonth(calMonth, force = false, prefetchNeighbors = true) }
             return
         }
         // Desktop parity: tapping the already-selected day in normal month mode toggles to Whole Month!
@@ -280,53 +290,73 @@ class CacaAppState(private val appContext: Context) {
         }
     }
 
-    fun calendarVisibleMemos(): List<Memo> {
+    fun calendarVisibleMemos(month: YearMonth = calMonth): List<Memo> {
+        val byDay = monthMemosCache[month].orEmpty()
         val sel = calSelectedDay
-        return if (sel != null) {
-            monthMemosByDay[sel.toString()].orEmpty()
+        return if (sel != null && YearMonth.from(sel) == month) {
+            byDay[sel.toString()].orEmpty()
         } else {
-            monthMemosByDay.values.flatten().sortedByDescending { it.effectiveTime }
+            byDay.values.flatten().sortedByDescending { it.effectiveTime }
         }
     }
 
-    suspend fun loadCalendarMonth(ym: YearMonth) {
+    suspend fun loadCalendarMonth(
+        ym: YearMonth,
+        force: Boolean = false,
+        prefetchNeighbors: Boolean = true,
+        silent: Boolean = false,
+    ) {
         if (!loggedIn) return
-        calRefreshing = true
-        try {
-            val zone = ZoneId.systemDefault()
-            val startIso = ym.atDay(1).atStartOfDay(zone).toInstant().toString()
-            val endIso = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toString()
-            val filter = """parent == null && created_ts >= timestamp("$startIso") && created_ts < timestamp("$endIso")"""
-            val collected = mutableListOf<Memo>()
-            var pageTok = ""
-            var guard = 0
-            while (guard < 6) {
-                val (batch, next) = client.listMemos(
-                    pageSize = 100,
-                    pageToken = pageTok,
-                    filter = filter,
-                    orderBy = "pinned desc, create_time desc",
-                )
-                collected.addAll(batch)
-                if (next.isBlank() || batch.isEmpty()) break
-                pageTok = next
-                guard++
-            }
-            val grouped = HashMap<String, MutableList<Memo>>()
-            for (m in collected) {
-                val key = m.dayKey()
-                if (key.isNotEmpty()) {
-                    grouped.computeIfAbsent(key) { mutableListOf() }.add(m)
+        val needsFetch = force || !monthMemosCache.containsKey(ym)
+        if (needsFetch && monthFetchInFlight.add(ym)) {
+            if (!silent) calRefreshing = true
+            try {
+                val zone = ZoneId.systemDefault()
+                val startIso = ym.atDay(1).atStartOfDay(zone).toInstant().toString()
+                val endIso = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toString()
+                val filter = """parent == null && created_ts >= timestamp("$startIso") && created_ts < timestamp("$endIso")"""
+                val collected = mutableListOf<Memo>()
+                var pageTok = ""
+                var guard = 0
+                while (guard < 6) {
+                    val (batch, next) = client.listMemos(
+                        pageSize = 100,
+                        pageToken = pageTok,
+                        filter = filter,
+                        orderBy = "pinned desc, create_time desc",
+                    )
+                    collected.addAll(batch)
+                    if (next.isBlank() || batch.isEmpty()) break
+                    pageTok = next
+                    guard++
                 }
+                val grouped = HashMap<String, MutableList<Memo>>()
+                for (m in collected) {
+                    val key = m.dayKey()
+                    if (key.isNotEmpty()) {
+                        grouped.computeIfAbsent(key) { mutableListOf() }.add(m)
+                    }
+                }
+                grouped.values.forEach { list ->
+                    list.sortWith(compareByDescending<Memo> { it.pinned }.thenByDescending { it.effectiveTime })
+                }
+                monthMemosCache[ym] = grouped
+            } catch (e: Exception) {
+                if (!silent) showToast(e.message ?: "加载月历失败")
+            } finally {
+                monthFetchInFlight.remove(ym)
+                if (!silent) calRefreshing = false
             }
-            grouped.values.forEach { list ->
-                list.sortWith(compareByDescending<Memo> { it.pinned }.thenByDescending { it.effectiveTime })
+        }
+        if (prefetchNeighbors) {
+            val prev = ym.minusMonths(1)
+            val next = ym.plusMonths(1)
+            if (!monthMemosCache.containsKey(prev) && !monthFetchInFlight.contains(prev)) {
+                scope.launch { loadCalendarMonth(prev, force = false, prefetchNeighbors = false, silent = true) }
             }
-            monthMemosByDay = grouped
-        } catch (e: Exception) {
-            showToast(e.message ?: "加载月历失败")
-        } finally {
-            calRefreshing = false
+            if (!monthMemosCache.containsKey(next) && !monthFetchInFlight.contains(next)) {
+                scope.launch { loadCalendarMonth(next, force = false, prefetchNeighbors = false, silent = true) }
+            }
         }
     }
 
@@ -415,11 +445,12 @@ class CacaAppState(private val appContext: Context) {
         val editing = editingMemo
         val isoTime = localDateToIsoTime(date)
         val saved = if (editing == null) {
+            val customDate = date != LocalDate.now()
             client.createMemo(
                 content = content,
                 visibility = "PRIVATE",
                 pinned = pinned,
-                displayTime = isoTime,
+                createTime = if (customDate) isoTime else "",
                 attachments = attachments,
             )
         } else {
@@ -428,7 +459,7 @@ class CacaAppState(private val appContext: Context) {
                 memoName = editing.name,
                 content = content,
                 pinned = pinned,
-                displayTime = if (dateChanged) isoTime else null,
+                createTime = if (dateChanged) isoTime else null,
             )
             if (attachments.map { it.name } != editing.attachments.map { it.name }) {
                 client.setMemoAttachments(editing.name, attachments)

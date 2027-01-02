@@ -127,7 +127,8 @@ fun CalendarTab(state: CacaAppState) {
 
     val displayedMonth = baseMonth.plusMonths((monthPagerState.currentPage - MONTH_PAGER_BASE).toLong())
     val selectedDay = state.calSelectedDay
-    val visibleMemos = state.calendarVisibleMemos()
+    val selectedInDisplayed = selectedDay != null && YearMonth.from(selectedDay) == displayedMonth
+    val visibleMemos = state.calendarVisibleMemos(displayedMonth)
     val weekdays = remember(state.language) {
         if (state.language == "en") listOf("M", "T", "W", "T", "F", "S", "S")
         else listOf("一", "二", "三", "四", "五", "六", "日")
@@ -510,7 +511,7 @@ fun CalendarTab(state: CacaAppState) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (selectedDay == null) {
+                            text = if (!selectedInDisplayed || selectedDay == null) {
                                 state.tr("cal.monthLabel", displayedMonth.monthValue)
                             } else {
                                 state.tr("cal.dayLabel", selectedDay.monthValue, selectedDay.dayOfMonth)
@@ -553,7 +554,7 @@ fun CalendarTab(state: CacaAppState) {
                     }
                 } else {
                     items(visibleMemos, key = { it.name }) { memo ->
-                        MemoCard(memo = memo, state = state, showDate = selectedDay == null)
+                        MemoCard(memo = memo, state = state, showDate = !selectedInDisplayed)
                     }
                 }
             }
@@ -588,6 +589,8 @@ private fun CalendarMonthPage(
         pageRows.indexOfFirst { row -> row.any { it.date == anchorDay } }.coerceAtLeast(0)
     }
 
+    val pageMemosByDay = state.monthMemosCache[pageYm].orEmpty()
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -621,7 +624,7 @@ private fun CalendarMonthPage(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 for (cell in week) {
-                    val dayMemos = if (cell.inCurrentMonth) state.monthMemosByDay[cell.key].orEmpty() else emptyList()
+                    val dayMemos = if (cell.inCurrentMonth) pageMemosByDay[cell.key].orEmpty() else emptyList()
                     val hasMemo = cell.inCurrentMonth && ((state.calDayCounts[cell.key] ?: 0) > 0 || dayMemos.isNotEmpty())
                     CalendarDayCell(
                         cell = cell,

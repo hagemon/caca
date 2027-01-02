@@ -308,7 +308,7 @@ class MemosClient {
         content: String,
         visibility: String = "PRIVATE",
         pinned: Boolean = false,
-        displayTime: String = "",
+        createTime: String = "",
         attachments: List<Attachment> = emptyList(),
     ): Memo = withContext(Dispatchers.IO) {
         val payload = JSONObject()
@@ -316,8 +316,8 @@ class MemosClient {
             .put("visibility", visibility.ifBlank { "PRIVATE" })
             .put("state", "NORMAL")
             .put("pinned", pinned)
-        if (displayTime.isNotBlank()) {
-            payload.put("displayTime", displayTime)
+        if (createTime.isNotBlank()) {
+            payload.put("createTime", createTime)
         }
         if (attachments.isNotEmpty()) {
             val arr = JSONArray()
@@ -338,7 +338,7 @@ class MemosClient {
         content: String? = null,
         pinned: Boolean? = null,
         visibility: String? = null,
-        displayTime: String? = null,
+        createTime: String? = null,
     ): Memo = withContext(Dispatchers.IO) {
         val payload = JSONObject().put("name", memoName)
         val mask = mutableListOf<String>()
@@ -354,9 +354,9 @@ class MemosClient {
             payload.put("visibility", visibility)
             mask.add("visibility")
         }
-        if (!displayTime.isNullOrBlank()) {
-            payload.put("displayTime", displayTime)
-            mask.add("display_time")
+        if (!createTime.isNullOrBlank()) {
+            payload.put("createTime", createTime)
+            mask.add("create_time")
         }
         val ep = "/api/${memoName.removePrefix("/")}?updateMask=${enc(mask.joinToString(","))}"
         parseMemo(doJson("PATCH", ep, payload))
