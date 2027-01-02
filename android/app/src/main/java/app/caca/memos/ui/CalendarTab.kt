@@ -22,8 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,10 +33,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,8 +77,15 @@ import kotlin.math.roundToInt
 
 private const val MONTH_PAGER_BASE = 1200
 private const val MONTH_PAGER_COUNT = 2401
+private const val WEEK_PAGER_BASE = 2000
+private const val WEEK_PAGER_COUNT = 4001
+private const val DAY_PAGER_BASE = 10_000
+private const val DAY_PAGER_COUNT = 20_001
 
 private data class CalCell(val date: LocalDate, val inCurrentMonth: Boolean, val key: String)
+
+private fun weekMondayOf(date: LocalDate): LocalDate =
+    date.minusDays((date.dayOfWeek.value - 1).toLong())
 
 private fun buildMonthGrid(ym: YearMonth): List<CalCell> {
     val firstDay = ym.atDay(1)
@@ -110,35 +120,153 @@ fun CalendarTab(state: CacaAppState) {
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
     val baseMonth = remember { YearMonth.now() }
+    val baseWeekMonday = remember { weekMondayOf(today) }
 
-    val initialPage = remember {
-        (MONTH_PAGER_BASE + ChronoUnit.MONTHS.between(baseMonth, state.calMonth).toInt())
+    fun monthPageFor(ym: YearMonth): Int =
+        (MONTH_PAGER_BASE + ChronoUnit.MONTHS.between(baseMonth, ym).toInt())
             .coerceIn(0, MONTH_PAGER_COUNT - 1)
-    }
-    val monthPagerState = rememberPagerState(initialPage = initialPage, pageCount = { MONTH_PAGER_COUNT })
 
-    // Sync HorizontalPager settled month -> CacaAppState (fetches memos for that month)
-    LaunchedEffect(monthPagerState.settledPage) {
-        val targetYm = baseMonth.plusMonths((monthPagerState.settledPage - MONTH_PAGER_BASE).toLong())
-        if (state.calMonth != targetYm) {
-            state.switchCalendarMonth(targetYm)
-        }
-    }
+    fun weekPageFor(date: LocalDate): Int =
+        (WEEK_PAGER_BASE + ChronoUnit.WEEKS.between(baseWeekMonday, weekMondayOf(date)).toInt())
+            .coerceIn(0, WEEK_PAGER_COUNT - 1)
 
-    val displayedMonth = baseMonth.plusMonths((monthPagerState.currentPage - MONTH_PAGER_BASE).toLong())
-    val selectedDay = state.calSelectedDay
-    val visibleMemos = state.calendarVisibleMemos()
-    val weekdays = remember(state.language) {
-        if (state.language == "en") listOf("M", "T", "W", "T", "F", "S", "S")
-        else listOf("一", "二", "三", "四", "五", "六", "日")
-    }
+    fun dayPageFor(date: LocalDate): Int =
+        (DAY_PAGER_BASE + ChronoUnit.DAYS.between(today, date).toInt())
+            .coerceIn(0, DAY_PAGER_COUNT - 1)
+
+    val monthPagerState = rememberPagerState(
+        initialPage = remember { monthPageFor(state.calMonth) },
+        pageCount = { MONTH_PAGER_COUNT },
+    )
+    val weekPagerState = rememberPagerState(
+        initialPage = remember { weekPageFor(state.calSelectedDay) },
+        pageCount = { WEEK_PAGER_COUNT },
+    )
+    val dayPagerState = rememberPagerState(
+        initialPage = remember { dayPageFor(state.calSelectedDay) },
+        pageCount = { DAY_PAGER_COUNT },
+    )
 
     // Continuous 3-stage progress: 2f = Stage 1 (Expanded), 1f = Stage 2 (Month), 0f = Stage 3 (Week).
     // IMPORTANT: progress.value is NEVER read in Composition — ONLY in layout / draw / graphicsLayer phases,
     // guaranteeing 0 recompositions per frame during 120Hz vertical swipe & spring transitions!
     val progress = remember { Animatable(modeToProgress(state.calGestureMode)) }
     val progressProvider = remember(progress) { { progress.value } }
-    val listState = rememberLazyListState()
+
+    // Flips ONLY on stage-3 entry/exit (not per frame!) so Stage 3 swaps to week-by-week HorizontalPager
+    val isSettledWeek by remember { derivedStateOf { progress.value <= 0.001f } }
+    // Remember the week the user swiped to in Stage 3 so expanding Stage 3 -> Stage 2 anchors smoothly on that exact row
+    var weekAnchorDate by remember { mutableStateOf<LocalDate?>(null) }
+
+    val selectedDay = state.calSelectedDay
+
+    // Displayed header month: tracks Week pager when settled in Stage 3, Month pager in Stage 1 & 2
+    val displayedMonth = if (isSettledWeek) {
+        val wMon = baseWeekMonday.plusWeeks((weekPagerState.currentPage - WEEK_PAGER_BASE).toLong())
+        val wSun = wMon.plusDays(6)
+        if (!selectedDay.isBefore(wMon) && !selectedDay.isAfter(wSun)) {
+            YearMonth.from(selectedDay)
+        } else {
+            YearMonth.from(wMon.plusDays(3))
+        }
+    } else {
+        baseMonth.plusMonths((monthPagerState.currentPage - MONTH_PAGER_BASE).toLong())
+    }
+
+    // 1. Month pager settled -> fetch month & prefetch neighbors (keeps calSelectedDay & bottom list untouched!)
+    LaunchedEffect(monthPagerState.settledPage) {
+        if (!isSettledWeek) {
+            val targetYm = baseMonth.plusMonths((monthPagerState.settledPage - MONTH_PAGER_BASE).toLong())
+            if (state.calMonth != targetYm) {
+                weekAnchorDate = null
+                state.switchCalendarMonth(targetYm)
+            }
+        }
+    }
+
+    // 2. Entering Stage 3 -> align weekPagerState silently to the exact row just collapsed onto
+    LaunchedEffect(isSettledWeek) {
+        if (isSettledWeek) {
+            val curYm = baseMonth.plusMonths((monthPagerState.currentPage - MONTH_PAGER_BASE).toLong())
+            val anchor = when {
+                weekAnchorDate != null && YearMonth.from(weekAnchorDate) == curYm -> weekAnchorDate!!
+                YearMonth.from(state.calSelectedDay) == curYm -> state.calSelectedDay
+                YearMonth.from(today) == curYm -> today
+                else -> curYm.atDay(1)
+            }
+            val wantWeekPage = weekPageFor(anchor)
+            if (weekPagerState.currentPage != wantWeekPage) {
+                weekPagerState.scrollToPage(wantWeekPage)
+            }
+        }
+    }
+
+    // 3. Week pager settled in Stage 3 -> ensure cross-month weeks are loaded & silently keep monthPager aligned
+    LaunchedEffect(weekPagerState.settledPage, isSettledWeek) {
+        if (isSettledWeek) {
+            val wMon = baseWeekMonday.plusWeeks((weekPagerState.settledPage - WEEK_PAGER_BASE).toLong())
+            val wSun = wMon.plusDays(6)
+            val monYm = YearMonth.from(wMon)
+            val sunYm = YearMonth.from(wSun)
+            val focusYm = if (!state.calSelectedDay.isBefore(wMon) && !state.calSelectedDay.isAfter(wSun)) {
+                YearMonth.from(state.calSelectedDay)
+            } else {
+                YearMonth.from(wMon.plusDays(3))
+            }
+            weekAnchorDate = wMon.plusDays(3)
+            state.ensureMonthLoaded(monYm, prefetchNeighbors = true)
+            if (sunYm != monYm) state.ensureMonthLoaded(sunYm, prefetchNeighbors = true)
+            if (state.calMonth != focusYm) {
+                state.switchCalendarMonth(focusYm)
+            }
+            val wantMonthPage = monthPageFor(focusYm)
+            if (monthPagerState.currentPage != wantMonthPage) {
+                monthPagerState.scrollToPage(wantMonthPage)
+            }
+        }
+    }
+
+    // 4. Bottom day list pager settled -> switch to prev/next day & sync calendar highlight/month/week
+    LaunchedEffect(dayPagerState.settledPage) {
+        val newDay = today.plusDays((dayPagerState.settledPage - DAY_PAGER_BASE).toLong())
+        if (state.calSelectedDay != newDay) {
+            state.calSelectedDay = newDay
+            weekAnchorDate = null
+            val targetYm = YearMonth.from(newDay)
+            state.ensureMonthLoaded(targetYm, prefetchNeighbors = true)
+            if (state.calMonth != targetYm) {
+                state.switchCalendarMonth(targetYm)
+            }
+            val wantMonthPage = monthPageFor(targetYm)
+            if (monthPagerState.currentPage != wantMonthPage && !monthPagerState.isScrollInProgress) {
+                monthPagerState.animateScrollToPage(wantMonthPage)
+            }
+            val wantWeekPage = weekPageFor(newDay)
+            if (weekPagerState.currentPage != wantWeekPage && !weekPagerState.isScrollInProgress) {
+                if (isSettledWeek) {
+                    weekPagerState.animateScrollToPage(wantWeekPage)
+                } else {
+                    weekPagerState.scrollToPage(wantWeekPage)
+                }
+            }
+        }
+    }
+
+    // 5. External selectedDay changes (e.g., tapping a calendar day or Today) -> smoothly scroll bottom day pager
+    LaunchedEffect(selectedDay) {
+        val wantDayPage = dayPageFor(selectedDay)
+        if (dayPagerState.currentPage != wantDayPage && !dayPagerState.isScrollInProgress) {
+            dayPagerState.animateScrollToPage(wantDayPage)
+        }
+    }
+
+    val weekdays = remember(state.language) {
+        if (state.language == "en") listOf("M", "T", "W", "T", "F", "S", "S")
+        else listOf("一", "二", "三", "四", "五", "六", "日")
+    }
+
+    // Per-page LazyListStates so vertical drag-down accurately checks if the active day page is at top
+    val dayListStates = remember { mutableMapOf<Int, LazyListState>() }
 
     fun animateToStage(targetStage: Int, initialVelocityStagesPerSec: Float = 0f) {
         val clamped = targetStage.coerceIn(0, 2)
@@ -150,6 +278,29 @@ fun CalendarTab(state: CacaAppState) {
                 animationSpec = spring(dampingRatio = 0.92f, stiffness = 460f),
             )
         }
+    }
+
+    fun selectCalendarDate(date: LocalDate) {
+        val targetYm = YearMonth.from(date)
+        state.calSelectedDay = date
+        weekAnchorDate = null
+        state.ensureMonthLoaded(targetYm, prefetchNeighbors = true)
+        if (targetYm != state.calMonth) {
+            state.switchCalendarMonth(targetYm)
+            val destMonth = monthPageFor(targetYm)
+            if (monthPagerState.currentPage != destMonth) {
+                scope.launch { monthPagerState.animateScrollToPage(destMonth) }
+            }
+        }
+        val destWeek = weekPageFor(date)
+        if (isSettledWeek && weekPagerState.currentPage != destWeek) {
+            scope.launch { weekPagerState.animateScrollToPage(destWeek) }
+        }
+        val destDay = dayPageFor(date)
+        if (dayPagerState.currentPage != destDay) {
+            scope.launch { dayPagerState.animateScrollToPage(destDay) }
+        }
+        // Intentionally KEEP current stage — let the user adjust stage on their own!
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -191,7 +342,7 @@ fun CalendarTab(state: CacaAppState) {
             }
         }
 
-        // Whole-page NestedScrollConnection for the memo list below the calendar
+        // Whole-page NestedScrollConnection for the day memo list below the calendar
         val nestedScrollConn = remember(stepPx) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -210,8 +361,10 @@ fun CalendarTab(state: CacaAppState) {
                         return Offset(0f, consumedY)
                     }
 
-                    // Swiping DOWN when list is at top while not yet at Stage 1 (EXPANDED): 0 -> 1 -> 2
-                    val atListTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                    // Swiping DOWN when active day list is at top while not yet at Stage 1 (EXPANDED): 0 -> 1 -> 2
+                    val activeListState = dayListStates[dayPagerState.currentPage]
+                    val atListTop = activeListState == null ||
+                        (activeListState.firstVisibleItemIndex == 0 && activeListState.firstVisibleItemScrollOffset == 0)
                     if (dy > 0f && atListTop && cur < 2f) {
                         listDragTracker.beginIfNeeded(cur)
                         listDragTracker.netDy += dy
@@ -272,8 +425,7 @@ fun CalendarTab(state: CacaAppState) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
                     .background(p.card)
-                    // Intercept vertical swipes at Initial pass BEFORE child day clickable / HorizontalPager
-                    // Calls progress.snapTo() synchronously inside the gesture coroutine (0 frame lag, 0 coroutine alloc!)
+                    // Intercept vertical swipes at Initial pass BEFORE child day clickable / Month & Week HorizontalPagers
                     .pointerInput(Unit) {
                         val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
@@ -339,8 +491,17 @@ fun CalendarTab(state: CacaAppState) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
+                                weekAnchorDate = null
                                 state.jumpCalendarToday()
-                                scope.launch { monthPagerState.animateScrollToPage(MONTH_PAGER_BASE) }
+                                scope.launch {
+                                    if (isSettledWeek) {
+                                        weekPagerState.animateScrollToPage(WEEK_PAGER_BASE)
+                                        monthPagerState.scrollToPage(MONTH_PAGER_BASE)
+                                    } else {
+                                        monthPagerState.animateScrollToPage(MONTH_PAGER_BASE)
+                                    }
+                                    dayPagerState.animateScrollToPage(DAY_PAGER_BASE)
+                                }
                             }
                             .padding(vertical = 4.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.Bottom,
@@ -367,7 +528,11 @@ fun CalendarTab(state: CacaAppState) {
                     IconButton(
                         onClick = {
                             scope.launch {
-                                monthPagerState.animateScrollToPage((monthPagerState.currentPage - 1).coerceAtLeast(0))
+                                if (isSettledWeek) {
+                                    weekPagerState.animateScrollToPage((weekPagerState.currentPage - 1).coerceAtLeast(0))
+                                } else {
+                                    monthPagerState.animateScrollToPage((monthPagerState.currentPage - 1).coerceAtLeast(0))
+                                }
                             }
                         },
                         modifier = Modifier.size(30.dp),
@@ -377,7 +542,11 @@ fun CalendarTab(state: CacaAppState) {
                     IconButton(
                         onClick = {
                             scope.launch {
-                                monthPagerState.animateScrollToPage((monthPagerState.currentPage + 1).coerceAtMost(MONTH_PAGER_COUNT - 1))
+                                if (isSettledWeek) {
+                                    weekPagerState.animateScrollToPage((weekPagerState.currentPage + 1).coerceAtMost(WEEK_PAGER_COUNT - 1))
+                                } else {
+                                    monthPagerState.animateScrollToPage((monthPagerState.currentPage + 1).coerceAtMost(MONTH_PAGER_COUNT - 1))
+                                }
                             }
                         },
                         modifier = Modifier.size(30.dp),
@@ -415,9 +584,7 @@ fun CalendarTab(state: CacaAppState) {
                     }
                 }
 
-                // Horizontally Scrollable Month Pager:
-                // - beyondViewportPageCount = 0 cuts active cell count by 3x (35-42 cells instead of 126!)
-                // - Height is driven in Layout phase (Modifier.layout) so vertical drags cause ZERO recompositions!
+                // Stage 1 & 2 -> Month-by-month HorizontalPager; Stage 3 (settled) -> Week-by-week HorizontalPager!
                 val currentMonthRowCount = remember(displayedMonth) {
                     val firstDay = displayedMonth.atDay(1)
                     val leading = firstDay.dayOfWeek.value - 1
@@ -430,49 +597,60 @@ fun CalendarTab(state: CacaAppState) {
                 )
                 val usableExpandedDp = (totalHeight - 178.dp).coerceAtLeast(320.dp)
 
-                HorizontalPager(
-                    state = monthPagerState,
-                    beyondViewportPageCount = 0,
-                    verticalAlignment = Alignment.Top,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .layout { measurable, constraints ->
-                            val pVal = progressProvider()
-                            val w2m = pVal.coerceIn(0f, 1f)
-                            val m2e = (pVal - 1f).coerceIn(0f, 1f)
-                            val rowsF = animatedRowCountState.value
-                            val expRowPx = (usableExpandedDp / rowsF).coerceIn(72.dp, 128.dp).toPx()
-                            val rowH = lerp(compactRowHPx, expRowPx, m2e)
-                            val visibleRows = 1f + (rowsF - 1f) * w2m
-                            val targetH = (rowH * visibleRows).roundToInt().coerceAtLeast(1)
-                            val placeable = measurable.measure(constraints.copy(minHeight = targetH, maxHeight = targetH))
-                            layout(placeable.width, targetH) {
-                                placeable.placeRelative(0, 0)
-                            }
-                        },
-                ) { pageIdx ->
-                    val pageYm = remember(pageIdx) { baseMonth.plusMonths((pageIdx - MONTH_PAGER_BASE).toLong()) }
-                    CalendarMonthPage(
-                        pageYm = pageYm,
-                        today = today,
-                        selectedDay = selectedDay,
-                        state = state,
-                        usableExpandedDp = usableExpandedDp,
-                        compactRowHPx = compactRowHPx,
-                        progressProvider = progressProvider,
-                        onSelectDate = { date ->
-                            val targetYm = YearMonth.from(date)
-                            state.calSelectedDay = date
-                            if (targetYm != state.calMonth) {
-                                val destPage = (MONTH_PAGER_BASE + ChronoUnit.MONTHS.between(baseMonth, targetYm).toInt())
-                                    .coerceIn(0, MONTH_PAGER_COUNT - 1)
-                                scope.launch { monthPagerState.animateScrollToPage(destPage) }
-                            }
-                            if (progress.value > 0.05f) {
-                                animateToStage(0)
-                            }
-                        },
-                    )
+                if (isSettledWeek) {
+                    HorizontalPager(
+                        state = weekPagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(compactRowH),
+                    ) { weekIdx ->
+                        val weekMon = remember(weekIdx) { baseWeekMonday.plusWeeks((weekIdx - WEEK_PAGER_BASE).toLong()) }
+                        CalendarWeekRowPage(
+                            weekMonday = weekMon,
+                            today = today,
+                            selectedDay = selectedDay,
+                            state = state,
+                            compactRowHPx = compactRowHPx,
+                            progressProvider = progressProvider,
+                            onSelectDate = ::selectCalendarDate,
+                        )
+                    }
+                } else {
+                    HorizontalPager(
+                        state = monthPagerState,
+                        beyondViewportPageCount = 0,
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .layout { measurable, constraints ->
+                                val pVal = progressProvider()
+                                val w2m = pVal.coerceIn(0f, 1f)
+                                val m2e = (pVal - 1f).coerceIn(0f, 1f)
+                                val rowsF = animatedRowCountState.value
+                                val expRowPx = (usableExpandedDp / rowsF).coerceIn(72.dp, 128.dp).toPx()
+                                val rowH = lerp(compactRowHPx, expRowPx, m2e)
+                                val visibleRows = 1f + (rowsF - 1f) * w2m
+                                val targetH = (rowH * visibleRows).roundToInt().coerceAtLeast(1)
+                                val placeable = measurable.measure(constraints.copy(minHeight = targetH, maxHeight = targetH))
+                                layout(placeable.width, targetH) {
+                                    placeable.placeRelative(0, 0)
+                                }
+                            },
+                    ) { pageIdx ->
+                        val pageYm = remember(pageIdx) { baseMonth.plusMonths((pageIdx - MONTH_PAGER_BASE).toLong()) }
+                        CalendarMonthPage(
+                            pageYm = pageYm,
+                            today = today,
+                            selectedDay = selectedDay,
+                            weekAnchorDate = weekAnchorDate,
+                            state = state,
+                            usableExpandedDp = usableExpandedDp,
+                            compactRowHPx = compactRowHPx,
+                            progressProvider = progressProvider,
+                            onSelectDate = ::selectCalendarDate,
+                        )
+                    }
                 }
 
                 // Minimal drag indicator pill
@@ -492,67 +670,123 @@ fun CalendarTab(state: CacaAppState) {
                 }
             }
 
-            // Memo List Below Calendar (isolated from calendar progress -> 0 recompositions during swipe!)
-            LazyColumn(
-                state = listState,
+            // Bottom Day-by-Day HorizontalPager Memo List (swipe left/right to switch prev/next day!)
+            HorizontalPager(
+                state = dayPagerState,
+                beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item(key = "header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = state.tr("cal.dayLabel", selectedDay.monthValue, selectedDay.dayOfMonth),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = p.textMuted,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(p.accentSoft)
-                                .padding(horizontal = 9.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = state.tr("cal.countBadge", visibleMemos.size),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = p.accentInk,
-                            )
-                        }
+            ) { dayPageIdx ->
+                val pageDate = remember(dayPageIdx) { today.plusDays((dayPageIdx - DAY_PAGER_BASE).toLong()) }
+                val pageMemos = state.memosForDate(pageDate)
+                val pageListState = remember(dayPageIdx) {
+                    if (dayListStates.size > 16) {
+                        val cur = dayPagerState.currentPage
+                        dayListStates.keys.filter { abs(it - cur) > 4 }.forEach { dayListStates.remove(it) }
                     }
+                    dayListStates.getOrPut(dayPageIdx) { LazyListState() }
                 }
 
-                if (visibleMemos.isEmpty()) {
-                    item(key = "empty") {
-                        Box(
+                LazyColumn(
+                    state = pageListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "header") {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 36.dp),
-                            contentAlignment = Alignment.Center,
+                                .padding(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = state.tr("cal.emptyDay"),
+                                text = state.tr("cal.dayLabel", pageDate.monthValue, pageDate.dayOfMonth),
                                 fontSize = 13.sp,
-                                color = p.textFaint,
-                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textMuted,
                             )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(p.accentSoft)
+                                    .padding(horizontal = 9.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = state.tr("cal.countBadge", pageMemos.size),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.accentInk,
+                                )
+                            }
                         }
                     }
-                } else {
-                    items(visibleMemos, key = { it.name }) { memo ->
-                        MemoCard(memo = memo, state = state, showDate = false)
+
+                    if (pageMemos.isEmpty()) {
+                        item(key = "empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = state.tr("cal.emptyDay"),
+                                    fontSize = 13.sp,
+                                    color = p.textFaint,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    } else {
+                        items(pageMemos, key = { it.name }) { memo ->
+                            MemoCard(memo = memo, state = state, showDate = false)
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarWeekRowPage(
+    weekMonday: LocalDate,
+    today: LocalDate,
+    selectedDay: LocalDate,
+    state: CacaAppState,
+    compactRowHPx: Float,
+    progressProvider: () -> Float,
+    onSelectDate: (LocalDate) -> Unit,
+) {
+    val cells = remember(weekMonday) {
+        List(7) { offset ->
+            val d = weekMonday.plusDays(offset.toLong())
+            CalCell(date = d, inCurrentMonth = true, key = d.toString())
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (cell in cells) {
+            val dayMemos = state.memosForDate(cell.date)
+            val hasMemo = (state.calDayCounts[cell.key] ?: 0) > 0 || dayMemos.isNotEmpty()
+            CalendarDayCell(
+                cell = cell,
+                dayMemos = emptyList(),
+                hasMemo = hasMemo,
+                isToday = cell.date == today,
+                isSelected = cell.date == selectedDay,
+                compactRowHPx = compactRowHPx,
+                progressProvider = progressProvider,
+                onClick = { onSelectDate(cell.date) },
+                modifier = Modifier.weight(1f).fillMaxSize(),
+            )
         }
     }
 }
@@ -562,6 +796,7 @@ private fun CalendarMonthPage(
     pageYm: YearMonth,
     today: LocalDate,
     selectedDay: LocalDate,
+    weekAnchorDate: LocalDate?,
     state: CacaAppState,
     usableExpandedDp: Dp,
     compactRowHPx: Float,
@@ -576,6 +811,7 @@ private fun CalendarMonthPage(
     }
 
     val anchorDay = when {
+        weekAnchorDate != null && YearMonth.from(weekAnchorDate) == pageYm -> weekAnchorDate
         YearMonth.from(selectedDay) == pageYm -> selectedDay
         YearMonth.from(today) == pageYm -> today
         else -> pageYm.atDay(1)
@@ -735,7 +971,6 @@ private fun CalendarDayCell(
                     .graphicsLayer {
                         val m2e = (progressProvider() - 1f).coerceIn(0f, 1f)
                         alpha = ((m2e - 0.18f) / 0.62f).coerceIn(0f, 1f)
-                        // Collapse dot gap cleanly when expanded
                         translationY = if (hasMemo) lerp(0f, -4.dp.toPx(), m2e) else 2.dp.toPx()
                     },
                 verticalArrangement = Arrangement.spacedBy(2.dp),

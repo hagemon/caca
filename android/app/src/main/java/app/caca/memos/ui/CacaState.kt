@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -106,6 +107,7 @@ class CacaAppState(private val appContext: Context) {
     var updateChecking by mutableStateOf(false)
     var updateInstalling by mutableStateOf(false)
     var updateProgress by mutableStateOf("")
+    var updateProgressFraction by mutableFloatStateOf(0f)
     var updateResult by mutableStateOf(hydrateUpdateCache(config.updateCache))
     private var lastUpdateAttemptMs: Long = config.updateCache.lastCheckedAt
     private var updateInFlight = false
@@ -280,11 +282,21 @@ class CacaAppState(private val appContext: Context) {
         scope.launch { loadCalendarMonth(calMonth, force = false, prefetchNeighbors = true) }
     }
 
-    fun calendarVisibleMemos(): List<Memo> {
-        val sel = calSelectedDay
-        val byDay = monthMemosCache[YearMonth.from(sel)].orEmpty()
-        return byDay[sel.toString()].orEmpty()
+    fun memosForDate(date: LocalDate): List<Memo> {
+        val byDay = monthMemosCache[YearMonth.from(date)].orEmpty()
+        return byDay[date.toString()].orEmpty()
     }
+
+    fun ensureMonthLoaded(ym: YearMonth, prefetchNeighbors: Boolean = false) {
+        if (!loggedIn) return
+        if (!monthMemosCache.containsKey(ym) && !monthFetchInFlight.contains(ym)) {
+            scope.launch { loadCalendarMonth(ym, force = false, prefetchNeighbors = prefetchNeighbors, silent = true) }
+        } else if (prefetchNeighbors) {
+            scope.launch { loadCalendarMonth(ym, force = false, prefetchNeighbors = true, silent = true) }
+        }
+    }
+
+    fun calendarVisibleMemos(): List<Memo> = memosForDate(calSelectedDay)
 
     suspend fun loadCalendarMonth(
         ym: YearMonth,
@@ -637,6 +649,7 @@ class CacaAppState(private val appContext: Context) {
 
         updateInstalling = true
         updateProgress = ""
+        updateProgressFraction = 0.04f
         scope.launch {
             try {
                 val updatesDir = File(appContext.cacheDir, "updates")
@@ -644,10 +657,15 @@ class CacaAppState(private val appContext: Context) {
                 val targetFile = File(updatesDir, apkName)
                 client.downloadFile(url, targetFile) { downloaded, total ->
                     if (total > 0) {
-                        val pct = "${(downloaded * 100 / total).coerceIn(0, 100)}%"
-                        scope.launch { updateProgress = pct }
+                        val frac = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        val pct = "${(frac * 100f).toInt().coerceIn(0, 100)}%"
+                        scope.launch {
+                            updateProgressFraction = frac
+                            updateProgress = pct
+                        }
                     }
                 }
+                updateProgressFraction = 1f
                 val uri = FileProvider.getUriForFile(
                     appContext,
                     "${appContext.packageName}.fileprovider",
@@ -664,6 +682,7 @@ class CacaAppState(private val appContext: Context) {
             } finally {
                 updateInstalling = false
                 updateProgress = ""
+                updateProgressFraction = 0f
             }
         }
     }

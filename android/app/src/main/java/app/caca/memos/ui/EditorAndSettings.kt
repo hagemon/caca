@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -71,8 +72,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -1147,14 +1151,37 @@ fun SettingsScreen(state: CacaAppState) {
                 }
             }
 
-            // Compact About & Update Card (fits cleanly on one screen with unclipped bottom corners!)
+            // Compact About & Update Card: clean text action + card itself serves as smooth fill progress bar!
             Text(state.tr("settings.about"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.textFaint, modifier = Modifier.padding(start = 4.dp))
             val upd = state.updateResult
+            val cardProgress by animateFloatAsState(
+                targetValue = if (state.updateInstalling) state.updateProgressFraction else 0f,
+                animationSpec = tween(160),
+                label = "updateCardProgress",
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(p.card)
+                    .drawBehind {
+                        if (cardProgress > 0.001f) {
+                            val fillW = size.width * cardProgress.coerceIn(0f, 1f)
+                            drawRect(
+                                color = p.accent.copy(alpha = if (p.isDark) 0.24f else 0.14f),
+                                topLeft = Offset.Zero,
+                                size = Size(fillW, size.height),
+                            )
+                            if (cardProgress < 0.995f) {
+                                val edgeW = 1.5.dp.toPx()
+                                drawRect(
+                                    color = p.accent.copy(alpha = 0.45f),
+                                    topLeft = Offset((fillW - edgeW).coerceAtLeast(0f), 0f),
+                                    size = Size(edgeW, size.height),
+                                )
+                            }
+                        }
+                    }
                     .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1184,51 +1211,38 @@ fun SettingsScreen(state: CacaAppState) {
                         )
                     }
                     if (upd.hasUpdate) {
-                        Box(
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(p.accent)
-                                .clickable(enabled = !state.updateInstalling) { state.installAndroidUpdate() }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (state.updateInstalling) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    CircularProgressIndicator(color = p.accentFg, strokeWidth = 1.8.dp, modifier = Modifier.size(12.dp))
-                                    Text(
-                                        text = state.updateProgress.ifEmpty { state.tr("settings.updating") },
-                                        fontSize = 12.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = p.accentFg,
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = if (upd.downloadUrl.isNotBlank()) state.tr("settings.updateNow") else state.tr("settings.viewRelease"),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = p.accentFg,
-                                )
-                            }
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(p.flat)
-                                .clickable(enabled = !state.updateChecking) { state.checkUpdatesManual() }
-                                .padding(horizontal = 11.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        if (state.updateInstalling) {
                             Text(
-                                text = if (state.updateChecking) state.tr("settings.checking") else state.tr("settings.checkUpdate"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                                text = state.updateProgress.ifEmpty { state.tr("settings.updating") },
+                                fontSize = 12.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
                                 color = p.accentInk,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                            )
+                        } else {
+                            Text(
+                                text = if (upd.downloadUrl.isNotBlank()) state.tr("settings.updateNow") else state.tr("settings.viewRelease"),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.accentInk,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { state.installAndroidUpdate() }
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
                             )
                         }
+                    } else {
+                        Text(
+                            text = if (state.updateChecking) state.tr("settings.checking") else state.tr("settings.checkUpdate"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (state.updateChecking) p.textFaint else p.accentInk,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !state.updateChecking) { state.checkUpdatesManual() }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                        )
                     }
                 }
                 if (upd.error.isNotEmpty()) {

@@ -12,7 +12,7 @@ android {
         applicationId = "app.caca.memos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
+        versionCode = 12
         versionName = "0.1.2"
 
         resourceConfigurations += listOf("zh", "zh-rCN", "zh-rTW", "en")
