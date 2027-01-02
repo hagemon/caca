@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import app.caca.memos.ui.AiSettingsScreen
 import app.caca.memos.ui.BottomTab
 import app.caca.memos.ui.CacaAppState
 import app.caca.memos.ui.CacaIcons
@@ -79,6 +80,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (::appState.isInitialized) {
             appState.maybeAutoCheckUpdates()
+            if (appState.loggedIn) {
+                appState.refreshAllData(silent = true)
+            }
         }
     }
 }
@@ -99,10 +103,11 @@ private fun CacaRoot(state: CacaAppState) {
     val p = LocalSunbeam.current
 
     // Non-editor overlays back handling (EditorScreen handles its own BackHandler for Save/Draft prompts!)
-    BackHandler(enabled = !state.editorOpen && (state.lightboxImage != null || state.actionSheetMemo != null || state.settingsOpen)) {
+    BackHandler(enabled = !state.editorOpen && (state.lightboxImage != null || state.actionSheetMemo != null || state.aiSettingsOpen || state.settingsOpen)) {
         when {
             state.lightboxImage != null -> state.lightboxImage = null
             state.actionSheetMemo != null -> state.actionSheetMemo = null
+            state.aiSettingsOpen -> state.aiSettingsOpen = false
             state.settingsOpen -> state.settingsOpen = false
         }
     }
@@ -150,6 +155,21 @@ private fun CacaRoot(state: CacaAppState) {
             ) + fadeOut(tween(160)),
         ) {
             SettingsScreen(state)
+        }
+
+        // Dedicated AI Settings sub-page
+        AnimatedVisibility(
+            visible = state.aiSettingsOpen,
+            enter = slideInHorizontally(
+                animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetX = { it / 3 },
+            ) + fadeIn(tween(200)),
+            exit = slideOutHorizontally(
+                animationSpec = tween(180),
+                targetOffsetX = { it / 3 },
+            ) + fadeOut(tween(160)),
+        ) {
+            AiSettingsScreen(state)
         }
 
         state.actionSheetMemo?.let { memo ->

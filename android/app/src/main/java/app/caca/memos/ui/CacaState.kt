@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import java.io.File
 import app.caca.memos.BuildConfig
+import app.caca.memos.data.AiClient
+import app.caca.memos.data.AiConfig
 import app.caca.memos.data.AppConfig
 import app.caca.memos.data.Attachment
 import app.caca.memos.data.InstanceProfile
@@ -22,10 +24,13 @@ import app.caca.memos.data.PrefsStore
 import app.caca.memos.data.TagStat
 import app.caca.memos.data.UpdateCache
 import app.caca.memos.data.UpdateResult
+import app.caca.memos.data.WidgetTodoItem
 import app.caca.memos.data.compareSemver
+import app.caca.memos.data.formatCompactDate
 import app.caca.memos.data.localDateTimeToIsoTime
 import app.caca.memos.data.parseIsoLocalDate
 import app.caca.memos.data.toggleStatusTagContent
+import app.caca.memos.widget.CacaWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,6 +74,7 @@ class CacaAppState(private val appContext: Context) {
     // Navigation & overlays
     var activeTab by mutableStateOf(BottomTab.CALENDAR)
     var settingsOpen by mutableStateOf(false)
+    var aiSettingsOpen by mutableStateOf(false)
     var editorOpen by mutableStateOf(false)
     var editingMemo by mutableStateOf<Memo?>(null)
     var editorInitialDate by mutableStateOf(LocalDate.now())
@@ -106,6 +112,15 @@ class CacaAppState(private val appContext: Context) {
     var memoViews by mutableStateOf<List<MemoView>>(emptyList())
     var tagStats by mutableStateOf<List<TagStat>>(emptyList())
     var organizeRefreshing by mutableStateOf(false)
+
+    // AI Model settings
+    var aiProviderType by mutableStateOf(config.aiConfig.providerType)
+    var aiEndpoint by mutableStateOf(config.aiConfig.endpoint)
+    var aiModel by mutableStateOf(config.aiConfig.model)
+    var aiApiKey by mutableStateOf(config.aiConfig.apiKey)
+    var aiTesting by mutableStateOf(false)
+    var aiTestMsg by mutableStateOf("")
+    var aiTestOk by mutableStateOf(false)
 
     // Update checker (1-hour throttled + ETag 304 + in-app APK installer)
     var updateChecking by mutableStateOf(false)
@@ -150,8 +165,56 @@ class CacaAppState(private val appContext: Context) {
             themeMode = themeMode,
             accentId = accentId,
             language = language,
+            aiConfig = currentAiConfig(),
         )
         store.save(config)
+        CacaWidgetUpdater.refreshAll(appContext)
+    }
+
+    fun currentAiConfig(): AiConfig = AiConfig(
+        providerType = aiProviderType.trim().ifEmpty { "OPENAI" },
+        endpoint = aiEndpoint.trim(),
+        model = aiModel.trim(),
+        apiKey = aiApiKey.trim(),
+    )
+
+    fun saveAiSettings() {
+        persistConfig()
+        showToast(tr("settings.aiSaved"))
+    }
+
+    fun testAiConnection() {
+        if (aiTesting) return
+        val cfg = currentAiConfig()
+        aiTesting = true
+        aiTestMsg = ""
+        aiTestOk = false
+        scope.launch {
+            try {
+                AiClient.testConnection(cfg)
+                aiTestOk = true
+                aiTestMsg = tr("settings.aiTestOk")
+            } catch (e: Exception) {
+                aiTestOk = false
+                aiTestMsg = e.message ?: "连接失败"
+            } finally {
+                aiTesting = false
+            }
+        }
+    }
+
+    private fun syncWidgetsFromTodos(todos: List<Memo>) {
+        val items = todos.take(5).map { m ->
+            val (title, _) = m.splitTitleAndDetails()
+            WidgetTodoItem(
+                name = m.name,
+                title = title,
+                timeLabel = formatCompactDate(m.effectiveTime),
+                content = m.content,
+            )
+        }
+        store.saveWidgetTodos(items, todos.size)
+        CacaWidgetUpdater.refreshAll(appContext)
     }
 
     fun updateThemeMode(mode: String) {
@@ -422,6 +485,7 @@ class CacaAppState(private val appContext: Context) {
             // Desktop parity: #todo earliest -> latest, #done latest -> earliest
             todoMemos = todos.sortedBy { it.effectiveTime }
             doneMemos = dones.sortedByDescending { it.effectiveTime }
+            syncWidgetsFromTodos(todoMemos)
         } catch (e: Exception) {
             if (!silent) showToast(e.message ?: "加载待办失败")
         } finally {
@@ -525,6 +589,7 @@ class CacaAppState(private val appContext: Context) {
                     todoMemos = (todoMemos.filterNot { it.name == memo.name } + optimistic)
                         .sortedBy { it.effectiveTime }
                 }
+                syncWidgetsFromTodos(todoMemos)
                 pendingTaskFlips.remove(memo.name)
 
                 client.updateMemo(memoName = memo.name, content = nextContent)

@@ -323,4 +323,20 @@ object CacaIcons {
             }
         }
     }
+
+    val Sparkles: ImageVector by lazy {
+        strokeIcon("Sparkles", 1.9f) {
+            sPath(1.9f) {
+                moveTo(12f, 3f)
+                lineTo(14.2f, 9.8f)
+                lineTo(21f, 12f)
+                lineTo(14.2f, 14.2f)
+                lineTo(12f, 21f)
+                lineTo(9.8f, 14.2f)
+                lineTo(3f, 12f)
+                lineTo(9.8f, 9.8f)
+                close()
+            }
+        }
+    }
 }

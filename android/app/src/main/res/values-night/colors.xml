@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_card">#F223201D</color>
+    <color name="widget_card_stroke">#16FFFFFF</color>
+    <color name="widget_flat">#14FFFFFF</color>
+    <color name="widget_text">#FFFAF8F4</color>
+    <color name="widget_muted">#FFBFB9B0</color>
+    <color name="widget_faint">#FF8E8880</color>
+    <color name="widget_accent_soft">#334C9277</color>
+    <color name="widget_accent_ink">#FF6BC09F</color>
+    <color name="widget_todo">#FFFFD43B</color>
+    <color name="widget_todo_bg">#2EFFCC00</color>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_quick_bar_label">Caca 极简速记条 (4×1)</string>
+    <string name="widget_today_todo_label">Caca 今日待办 (4×2)</string>
+    <string name="widget_mini_capsule_label">Caca 迷你速记 (2×1)</string>
+</resources>

@@ -146,6 +146,49 @@ data class UpdateResult(
     val error: String = "",
 )
 
+data class AiConfig(
+    val providerType: String = "OPENAI", // OPENAI | ANTHROPIC
+    val endpoint: String = "",
+    val model: String = "",
+    val apiKey: String = "",
+) {
+    fun isReady(): Boolean = endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
+}
+
+data class DecomposedTask(
+    val date: String, // YYYY-MM-DD
+    val time: String = "17:30", // HH:mm
+    val title: String,
+    val content: String = "",
+) {
+    fun formattedMarkdown(todoTag: String = "todo"): String {
+        val tag = sanitizeTag(todoTag).ifEmpty { "todo" }
+        val cleanTitle = stripInlineTags(title)
+        val cleanDetail = stripInlineTags(content)
+        if (cleanTitle.isEmpty()) return "#$tag"
+        return if (cleanDetail.isEmpty() || cleanDetail == cleanTitle) {
+            "$cleanTitle\n#$tag"
+        } else {
+            "$cleanTitle\n$cleanDetail\n#$tag"
+        }
+    }
+
+    private fun stripInlineTags(s: String): String {
+        var out = s.trim()
+        for (t in extractInlineTags(out)) {
+            out = removeTagFromContent(out, t)
+        }
+        return out.trim()
+    }
+}
+
+data class WidgetTodoItem(
+    val name: String,
+    val title: String,
+    val timeLabel: String,
+    val content: String,
+)
+
 data class AppConfig(
     val serverUrl: String = "",
     val accessToken: String = "",
@@ -155,6 +198,7 @@ data class AppConfig(
     val accentId: String = "pine", // pine | sunbeam | cobalt | iris | vermilion
     val language: String = "zh-CN", // zh-CN | zh-TW | en
     val updateCache: UpdateCache = UpdateCache(),
+    val aiConfig: AiConfig = AiConfig(),
 )
 
 private val ZONE: ZoneId = ZoneId.systemDefault()

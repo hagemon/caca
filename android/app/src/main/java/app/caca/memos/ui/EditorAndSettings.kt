@@ -1151,6 +1151,34 @@ fun SettingsScreen(state: CacaAppState) {
                 }
             }
 
+            // Dedicated AI Model Settings Entry
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(p.card)
+                    .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp))
+                    .clickable {
+                        state.aiTestMsg = ""
+                        state.aiSettingsOpen = true
+                    }
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(CacaIcons.Sparkles, contentDescription = null, tint = p.accentInk, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(state.tr("settings.ai"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text, modifier = Modifier.weight(1f))
+                Text(
+                    text = state.aiModel.trim().ifEmpty { state.tr("settings.aiUnconfigured") },
+                    fontSize = 12.sp,
+                    fontFamily = if (state.aiModel.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                    color = if (state.currentAiConfig().isReady()) p.textMuted else p.textFaint,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(CacaIcons.ChevronRight, contentDescription = null, tint = p.textFaint, modifier = Modifier.size(16.dp))
+            }
+
             // Compact About & Update Card: clean text action + card itself serves as smooth fill progress bar!
             Text(state.tr("settings.about"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.textFaint, modifier = Modifier.padding(start = 4.dp))
             val upd = state.updateResult
@@ -1240,6 +1268,202 @@ fun SettingsScreen(state: CacaAppState) {
                 if (upd.error.isNotEmpty()) {
                     Text(upd.error, fontSize = 11.5.sp, color = p.danger)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun AiSettingsScreen(state: CacaAppState) {
+    val p = LocalSunbeam.current
+    var showApiKey by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.canvas)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        // Header: Back | AI Model | Save
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { state.aiSettingsOpen = false }, modifier = Modifier.size(36.dp)) {
+                Icon(CacaIcons.ArrowBack, contentDescription = null, tint = p.text, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(state.tr("settings.ai"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
+            Text(
+                text = state.tr("editor.save"),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = p.accentInk,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        state.saveAiSettings()
+                        state.aiSettingsOpen = false
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(p.card)
+                    .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp)),
+            ) {
+                // Protocol segmented toggle
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(state.tr("settings.aiProvider"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = p.textMuted)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.flat)
+                            .padding(3.dp),
+                    ) {
+                        val providers = listOf(
+                            "OPENAI" to state.tr("settings.aiOpenAI"),
+                            "ANTHROPIC" to state.tr("settings.aiAnthropic"),
+                        )
+                        for ((id, label) in providers) {
+                            val active = state.aiProviderType.equals(id, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (active) p.thumb else Color.Transparent)
+                                    .clickable { state.aiProviderType = id }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(label, fontSize = 12.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) p.text else p.textMuted)
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
+
+                // Endpoint
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(state.tr("settings.aiEndpoint"), fontSize = 12.sp, color = p.textFaint)
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        if (state.aiEndpoint.isEmpty()) {
+                            Text("https://api.deepseek.com/v1", fontSize = 13.5.sp, fontFamily = FontFamily.Monospace, color = p.textFaint.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = state.aiEndpoint,
+                            onValueChange = { state.aiEndpoint = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = p.text, fontSize = 13.5.sp, fontFamily = FontFamily.Monospace),
+                            cursorBrush = SolidColor(p.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
+
+                // Model
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(state.tr("settings.aiModel"), fontSize = 12.sp, color = p.textFaint)
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        if (state.aiModel.isEmpty()) {
+                            Text("deepseek-chat", fontSize = 13.5.sp, fontFamily = FontFamily.Monospace, color = p.textFaint.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = state.aiModel,
+                            onValueChange = { state.aiModel = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = p.text, fontSize = 13.5.sp, fontFamily = FontFamily.Monospace),
+                            cursorBrush = SolidColor(p.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
+
+                // API Key
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(state.tr("settings.aiApiKey"), fontSize = 12.sp, color = p.textFaint)
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            if (state.aiApiKey.isEmpty()) {
+                                Text("sk-...", fontSize = 13.5.sp, fontFamily = FontFamily.Monospace, color = p.textFaint.copy(alpha = 0.6f))
+                            }
+                            BasicTextField(
+                                value = state.aiApiKey,
+                                onValueChange = { state.aiApiKey = it },
+                                singleLine = true,
+                                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                textStyle = TextStyle(color = p.text, fontSize = 13.5.sp, fontFamily = FontFamily.Monospace),
+                                cursorBrush = SolidColor(p.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    IconButton(onClick = { showApiKey = !showApiKey }, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = if (showApiKey) CacaIcons.EyeOff else CacaIcons.Eye,
+                            contentDescription = null,
+                            tint = p.textFaint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
+            // Quiet action row: Test Connection + inline feedback
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (state.aiTestMsg.isNotEmpty()) {
+                    Text(
+                        text = state.aiTestMsg,
+                        fontSize = 12.5.sp,
+                        color = if (state.aiTestOk) p.done else p.danger,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                Text(
+                    text = if (state.aiTesting) state.tr("settings.aiTesting") else state.tr("settings.aiTest"),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.aiTesting) p.textFaint else p.accentInk,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !state.aiTesting) { state.testAiConnection() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
             }
         }
     }
