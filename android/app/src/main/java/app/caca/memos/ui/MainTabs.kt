@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -358,13 +359,14 @@ fun TasksTab(state: CacaAppState) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     if (pageItems.isEmpty()) {
                         item(key = "empty") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(180))
                                     .padding(vertical = 48.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -376,33 +378,43 @@ fun TasksTab(state: CacaAppState) {
                             }
                         }
                     } else {
-                        item(key = "compactCard") {
+                        itemsIndexed(pageItems, key = { _, m -> m.name }) { idx, memo ->
+                            val isFirst = idx == 0
+                            val isLast = idx == pageItems.lastIndex
+                            val rowShape = RoundedCornerShape(
+                                topStart = if (isFirst) 16.dp else 0.dp,
+                                topEnd = if (isFirst) 16.dp else 0.dp,
+                                bottomStart = if (isLast) 16.dp else 0.dp,
+                                bottomEnd = if (isLast) 16.dp else 0.dp,
+                            )
+                            val pendingTarget = state.pendingTaskFlips[memo.name]
+                            val displayAsTodo = when (pendingTarget) {
+                                "done" -> false
+                                "todo" -> true
+                                else -> pageIsTodo
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(p.card)
-                                    .border(1.dp, p.borderSoft, RoundedCornerShape(16.dp)),
-                            ) {
-                                pageItems.forEachIndexed { idx, memo ->
-                                    val pendingTarget = state.pendingTaskFlips[memo.name]
-                                    val displayAsTodo = when (pendingTarget) {
-                                        "done" -> false
-                                        "todo" -> true
-                                        else -> pageIsTodo
-                                    }
-                                    CompactTaskRow(
-                                        memo = memo,
-                                        displayAsTodo = displayAsTodo,
-                                        isPendingFlip = pendingTarget != null,
-                                        onToggleStatus = {
-                                            state.toggleTaskWithDelay(memo, if (pageIsTodo) "done" else "todo")
-                                        },
-                                        onOpenEdit = { state.openEditEditor(memo) },
+                                    .animateItem(
+                                        fadeInSpec = tween(220),
+                                        fadeOutSpec = tween(200),
+                                        placementSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
                                     )
-                                    if (idx < pageItems.lastIndex) {
-                                        HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
-                                    }
+                                    .clip(rowShape)
+                                    .background(p.card),
+                            ) {
+                                CompactTaskRow(
+                                    memo = memo,
+                                    displayAsTodo = displayAsTodo,
+                                    isPendingFlip = pendingTarget != null,
+                                    onToggleStatus = {
+                                        state.toggleTaskWithDelay(memo, if (pageIsTodo) "done" else "todo")
+                                    },
+                                    onOpenEdit = { state.openEditEditor(memo) },
+                                )
+                                if (!isLast) {
+                                    HorizontalDivider(color = p.borderSoft, thickness = 0.8.dp)
                                 }
                             }
                         }

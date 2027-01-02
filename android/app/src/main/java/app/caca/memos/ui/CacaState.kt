@@ -230,7 +230,7 @@ class CacaAppState(private val appContext: Context) {
         }
     }
 
-    fun refreshAllData() {
+    fun refreshAllData(silent: Boolean = false) {
         if (!loggedIn) return
         // Invalidate cached non-active months so moved/edited memos stay consistent,
         // while keeping both viewed month and selected-day month fresh!
@@ -240,19 +240,19 @@ class CacaAppState(private val appContext: Context) {
         for (k in staleKeys) {
             monthMemosCache.remove(k)
         }
-        scope.launch { loadStatsAndViews() }
-        scope.launch { loadCalendarMonth(viewMonth, force = true, prefetchNeighbors = true) }
+        scope.launch { loadStatsAndViews(silent = silent) }
+        scope.launch { loadCalendarMonth(viewMonth, force = true, prefetchNeighbors = true, silent = silent) }
         if (selMonth != viewMonth) {
             scope.launch { loadCalendarMonth(selMonth, force = true, prefetchNeighbors = false, silent = true) }
         }
-        scope.launch { loadTimeline(reset = true) }
-        scope.launch { loadTasks() }
+        scope.launch { loadTimeline(reset = true, silent = silent) }
+        scope.launch { loadTasks(silent = silent) }
     }
 
-    suspend fun loadStatsAndViews() {
+    suspend fun loadStatsAndViews(silent: Boolean = false) {
         val uName = currentUser.normalizedName()
         if (uName.isEmpty()) return
-        organizeRefreshing = true
+        if (!silent) organizeRefreshing = true
         try {
             val stats = runCatching { client.getUserStats(uName) }.getOrNull()
             if (stats != null) {
@@ -271,7 +271,7 @@ class CacaAppState(private val appContext: Context) {
                 memoViews = views
             }
         } finally {
-            organizeRefreshing = false
+            if (!silent) organizeRefreshing = false
         }
     }
 
@@ -377,10 +377,10 @@ class CacaAppState(private val appContext: Context) {
         scope.launch { loadTimeline(reset = true) }
     }
 
-    suspend fun loadTimeline(reset: Boolean) {
+    suspend fun loadTimeline(reset: Boolean, silent: Boolean = false) {
         if (!loggedIn) return
         if (reset) {
-            timelineRefreshing = true
+            if (!silent) timelineRefreshing = true
         } else {
             if (timelineLoadingMore || timelineNextToken.isBlank()) return
             timelineLoadingMore = true
@@ -406,16 +406,16 @@ class CacaAppState(private val appContext: Context) {
             timelineMemos = if (reset) batch else (timelineMemos + batch).distinctBy { it.name }
             timelineNextToken = next
         } catch (e: Exception) {
-            showToast(e.message ?: "加载时间线失败")
+            if (!silent) showToast(e.message ?: "加载时间线失败")
         } finally {
-            timelineRefreshing = false
+            if (!silent) timelineRefreshing = false
             timelineLoadingMore = false
         }
     }
 
-    suspend fun loadTasks() {
+    suspend fun loadTasks(silent: Boolean = false) {
         if (!loggedIn) return
-        tasksRefreshing = true
+        if (!silent) tasksRefreshing = true
         try {
             val (todos, _) = client.listMemos(pageSize = 100, filter = """parent == null && "todo" in tags""")
             val (dones, _) = client.listMemos(pageSize = 100, filter = """parent == null && "done" in tags""")
@@ -423,9 +423,9 @@ class CacaAppState(private val appContext: Context) {
             todoMemos = todos.sortedBy { it.effectiveTime }
             doneMemos = dones.sortedByDescending { it.effectiveTime }
         } catch (e: Exception) {
-            showToast(e.message ?: "加载待办失败")
+            if (!silent) showToast(e.message ?: "加载待办失败")
         } finally {
-            tasksRefreshing = false
+            if (!silent) tasksRefreshing = false
         }
     }
 
@@ -480,7 +480,7 @@ class CacaAppState(private val appContext: Context) {
         }
         editorOpen = false
         editingMemo = null
-        refreshAllData()
+        refreshAllData(silent = true)
         saved
     }
 
@@ -490,15 +490,17 @@ class CacaAppState(private val appContext: Context) {
         scope.launch {
             try {
                 client.updateMemo(memoName = memo.name, content = nextContent)
-                refreshAllData()
+                refreshAllData(silent = true)
             } catch (e: Exception) {
                 showToast(e.message ?: "更新状态失败")
             }
         }
     }
 
-    // Tasks page 1-second delayed toggle: flips icon/color immediately (tap again within 1s to undo!),
-    // then commits to server and moves between Todo <-> Done lists after 1 second.
+    // Tasks page 1-second delayed toggle:
+    // 1. Flips icon/color immediately (tap again within 1s to undo!).
+    // 2. After 1s, optimistically moves the item between Todo <-> Done lists (smooth item fade/slide, NO pull-to-refresh spinner!).
+    // 3. Commits to server & silently syncs all caches in background (reverts cleanly on error).
     fun toggleTaskWithDelay(memo: Memo, targetTag: String) {
         if (pendingTaskFlips.containsKey(memo.name)) {
             pendingTaskJobs.remove(memo.name)?.cancel()
@@ -511,13 +513,27 @@ class CacaAppState(private val appContext: Context) {
         val job = scope.launch {
             try {
                 delay(1000L)
+                // Optimistically update local lists right at 1.0s for instant smooth item disappear/appear animation
+                val nextTags = memo.tags.filterNot { it.equals(opposite, ignoreCase = true) || it.equals(targetTag, ignoreCase = true) } + targetTag
+                val optimistic = memo.copy(content = nextContent, tags = nextTags)
+                if (targetTag == "done") {
+                    todoMemos = todoMemos.filterNot { it.name == memo.name }
+                    doneMemos = (doneMemos.filterNot { it.name == memo.name } + optimistic)
+                        .sortedByDescending { it.effectiveTime }
+                } else {
+                    doneMemos = doneMemos.filterNot { it.name == memo.name }
+                    todoMemos = (todoMemos.filterNot { it.name == memo.name } + optimistic)
+                        .sortedBy { it.effectiveTime }
+                }
+                pendingTaskFlips.remove(memo.name)
+
                 client.updateMemo(memoName = memo.name, content = nextContent)
-                loadTasks()
-                refreshAllData()
+                refreshAllData(silent = true)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 showToast(e.message ?: "更新状态失败")
+                loadTasks(silent = true)
             } finally {
                 pendingTaskFlips.remove(memo.name)
                 pendingTaskJobs.remove(memo.name)
@@ -532,7 +548,7 @@ class CacaAppState(private val appContext: Context) {
         scope.launch {
             try {
                 client.updateMemo(memoName = memo.name, content = nextContent)
-                refreshAllData()
+                refreshAllData(silent = true)
             } catch (e: Exception) {
                 showToast(e.message ?: "更新待办框失败")
             }
@@ -543,7 +559,7 @@ class CacaAppState(private val appContext: Context) {
         scope.launch {
             try {
                 client.updateMemo(memoName = memo.name, pinned = !memo.pinned)
-                refreshAllData()
+                refreshAllData(silent = true)
             } catch (e: Exception) {
                 showToast(e.message ?: "置顶操作失败")
             }
@@ -554,7 +570,7 @@ class CacaAppState(private val appContext: Context) {
         scope.launch {
             try {
                 client.deleteMemo(memo.name)
-                refreshAllData()
+                refreshAllData(silent = true)
             } catch (e: Exception) {
                 showToast(e.message ?: "删除失败")
             }
